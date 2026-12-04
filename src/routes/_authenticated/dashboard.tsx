@@ -3,6 +3,7 @@ import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@ta
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { inr, loanSummary } from "@/lib/emi";
+import { exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
   queryKey: ["ledger"],
@@ -146,7 +147,8 @@ function Dashboard() {
                     <td className="px-4 py-3">{inr(s.paid)}</td>
                     <td className="px-4 py-3">{s.balance <= 0 ? <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span> : inr(s.balance)}</td>
                     <td className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>{inr(s.overdue)}</td>
-                    <td className="px-4 py-3 text-right"><button onClick={() => setPayFor(payFor === loan.id ? null : loan.id)} className="rounded-lg border px-3 py-1 text-xs">Record payment</button></td>
+                    <td className="px-4 py-3 text-right"><button onClick={() => setPayFor(payFor === loan.id ? null : loan.id)} className="rounded-lg border px-3 py-1 text-xs">Record payment</button>
+                      <button onClick={() => void exportStatement(custName(loan.customer_id), { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, data.repayments.filter((p) => p.loan_id === loan.id).map((p) => ({ amount: Number(p.amount), paid_on: p.paid_on, note: p.note })))} className="ml-2 rounded-lg border px-3 py-1 text-xs">Excel</button></td>
                   </tr>
                   {payFor === loan.id && (
                     <tr className="bg-muted/50">
