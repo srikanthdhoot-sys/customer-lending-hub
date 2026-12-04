@@ -3,13 +3,48 @@ import { loanSummary } from "./emi";
 type Loan = { principal: number; annual_rate: number; months: number; start_date: string };
 type Pay = { amount: number; paid_on: string; note: string | null };
 
+type Cust = { id: string; name: string; phone: string | null; address: string | null };
+type Ln = { id: string; customer_id: string; principal: number; annual_rate: number; months: number; start_date: string };
+type Py = { loan_id: string; amount: number };
+
+const money = "₹#,##0.00";
+
+/** Minimal shape of an ExcelJS workbook, so this file needs no exceljs types. */
+type Wb = { xlsx: { writeBuffer(): Promise<BlobPart> } };
+
+/** Writes the workbook out and starts the browser download. */
+async function saveWorkbook(wb: Wb, filename: string) {
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Loan status: paid off, behind on the EMIs due so far, or on track. */
+export function loanStatus(s: { balance: number; overdue: number }): "Closed" | "Overdue" | "Active" {
+  if (s.balance <= 0) return "Closed";
+  return s.overdue > 0 ? "Overdue" : "Active";
+}
+
+/** A customer's overall status across every loan they have. */
+export function customerStatus(statuses: string[]): string {
+  if (!statuses.length) return "No loan";
+  if (statuses.some((s) => s === "Overdue")) return "Overdue";
+  return statuses.every((s) => s === "Closed") ? "Closed" : "Active";
+}
+
 export async function exportStatement(customer: string, loan: Loan, pays: Pay[]) {
   const ExcelJS = (await import("exceljs")).default;
   const paid = pays.reduce((s, p) => s + p.amount, 0);
   const s = loanSummary(loan, paid);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Statement");
-  const money = "₹#,##0.00";
   ws.columns = [{ width: 22 }, { width: 18 }, { width: 18 }, { width: 30 }];
   ws.addRow(["Rameshwari Financiers"]).font = { bold: true, size: 14 };
   ws.addRow(["Loan statement", new Date().toLocaleDateString("en-IN")]);
@@ -35,14 +70,89 @@ export async function exportStatement(customer: string, loan: Loan, pays: Pay[])
     r.getCell(2).numFmt = money;
     r.getCell(3).numFmt = money;
   }
-  const buf = await wb.xlsx.writeBuffer();
-  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `statement-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  await saveWorkbook(wb, `statement-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`);
+}
+
+/** One workbook: every customer with their loan status, plus a loan-by-loan sheet. */
+export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: Py[]) {
+  const ExcelJS = (await import("exceljs")).default;
+  const wb = new ExcelJS.Workbook();
+
+  const perLoan = loans.map((loan) => {
+    const paid = pays.filter((p) => p.loan_id === loan.id).reduce((t, p) => t + Number(p.amount), 0);
+    const s = loanSummary(loan, paid);
+    return { loan, s, status: loanStatus(s) };
+  });
+  const nameOf = (id: string) => customers.find((c) => c.id === id)?.name ?? "—";
+
+  const ws = wb.addWorksheet("Customers");
+  ws.columns = [
+    { header: "Customer", key: "name", width: 26 },
+    { header: "Phone", key: "phone", width: 16 },
+    { header: "Address", key: "address", width: 30 },
+    { header: "Loans", key: "loans", width: 8 },
+    { header: "Total lent", key: "lent", width: 15 },
+    { header: "Total paid", key: "paid", width: 15 },
+    { header: "Balance", key: "balance", width: 15 },
+    { header: "Overdue now", key: "overdue", width: 15 },
+    { header: "Loan status", key: "status", width: 14 },
+  ];
+  ws.getRow(1).font = { bold: true };
+
+  const total = { lent: 0, paid: 0, balance: 0, overdue: 0 };
+  for (const c of customers) {
+    const mine = perLoan.filter((l) => l.loan.customer_id === c.id);
+    const lent = mine.reduce((t, l) => t + Number(l.loan.principal), 0);
+    const paid = mine.reduce((t, l) => t + l.s.paid, 0);
+    const balance = mine.reduce((t, l) => t + l.s.balance, 0);
+    const overdue = mine.reduce((t, l) => t + l.s.overdue, 0);
+    total.lent += lent; total.paid += paid; total.balance += balance; total.overdue += overdue;
+    const r = ws.addRow({
+      name: c.name,
+      phone: c.phone ?? "",
+      address: c.address ?? "",
+      loans: mine.length,
+      lent, paid, balance, overdue,
+      status: customerStatus(mine.map((l) => l.status)),
+    });
+    for (const col of [5, 6, 7, 8]) r.getCell(col).numFmt = money;
+    r.getCell(9).font = { bold: true };
+  }
+  const sum = ws.addRow({ name: "Total", loans: perLoan.length, lent: total.lent, paid: total.paid, balance: total.balance, overdue: total.overdue });
+  sum.font = { bold: true };
+  for (const col of [5, 6, 7, 8]) sum.getCell(col).numFmt = money;
+
+  const ls = wb.addWorksheet("Loans");
+  ls.columns = [
+    { header: "Customer", key: "name", width: 26 },
+    { header: "Start date", key: "start", width: 13 },
+    { header: "Months", key: "months", width: 9 },
+    { header: "Rate % / yr", key: "rate", width: 11 },
+    { header: "Amount", key: "principal", width: 15 },
+    { header: "Monthly EMI", key: "emi", width: 15 },
+    { header: "Paid", key: "paid", width: 15 },
+    { header: "Balance", key: "balance", width: 15 },
+    { header: "Overdue now", key: "overdue", width: 15 },
+    { header: "Loan status", key: "status", width: 14 },
+  ];
+  ls.getRow(1).font = { bold: true };
+  for (const { loan, s, status } of perLoan) {
+    const r = ls.addRow({
+      name: nameOf(loan.customer_id),
+      start: loan.start_date,
+      months: loan.months,
+      rate: Number(loan.annual_rate),
+      principal: Number(loan.principal),
+      emi: s.emi,
+      paid: s.paid,
+      balance: s.balance,
+      overdue: s.overdue,
+      status,
+    });
+    for (const col of [5, 6, 7, 8, 9]) r.getCell(col).numFmt = money;
+    r.getCell(10).font = { bold: true };
+  }
+
+  const stamp = new Date().toISOString().slice(0, 10);
+  await saveWorkbook(wb, `rameshwari-financiers-customers-${stamp}.xlsx`);
 }

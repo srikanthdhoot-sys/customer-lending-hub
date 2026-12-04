@@ -3,7 +3,7 @@ import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@ta
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { inr, loanSummary } from "@/lib/emi";
-import { exportStatement } from "@/lib/statement";
+import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
   queryKey: ["ledger"],
@@ -106,6 +106,7 @@ function Dashboard() {
         <div className="mt-8 flex flex-wrap gap-2">
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
           <button onClick={() => setPanel("loan")} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
+          <button onClick={() => void exportAllCustomers(data.customers, data.loans, data.repayments)} disabled={!data.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export all (Excel)</button>
           <input placeholder="Search customer…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
         </div>
 
