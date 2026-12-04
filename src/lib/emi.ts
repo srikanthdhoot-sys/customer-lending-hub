@@ -1,10 +1,8 @@
-/** Monthly EMI for a reducing-balance loan. rate = annual % */
+/** Monthly EMI with flat simple interest: total = P × (1 + rate × years). rate = annual % */
 export function calcEmi(principal: number, annualRate: number, months: number): number {
   if (principal <= 0 || months <= 0) return 0;
-  const r = annualRate / 12 / 100;
-  if (r === 0) return principal / months;
-  const f = Math.pow(1 + r, months);
-  return (principal * r * f) / (f - 1);
+  const total = principal * (1 + (annualRate / 100) * (months / 12));
+  return total / months;
 }
 export const inr = (n: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
