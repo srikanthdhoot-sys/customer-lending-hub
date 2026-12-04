@@ -1,0 +1,171 @@
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
+import { Fragment, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { inr, loanSummary } from "@/lib/emi";
+
+const dataQuery = queryOptions({
+  queryKey: ["ledger"],
+  queryFn: async () => {
+    const [c, l, r] = await Promise.all([
+      supabase.from("customers").select("*").order("name"),
+      supabase.from("loans").select("*").order("created_at", { ascending: false }),
+      supabase.from("repayments").select("*").order("paid_on", { ascending: false }),
+    ]);
+    if (c.error || l.error || r.error) throw new Error("Could not load your records");
+    return { customers: c.data, loans: l.data, repayments: r.data };
+  },
+});
+
+export const Route = createFileRoute("/_authenticated/dashboard")({
+  head: () => ({
+    meta: [
+      { title: "Dashboard — Rameshwari Financiers" },
+      { name: "description", content: "Your customers, loans and dues." },
+      { property: "og:title", content: "Dashboard — Rameshwari Financiers" },
+      { property: "og:description", content: "Your customers, loans and dues." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  loader: ({ context }) => context.queryClient.ensureQueryData(dataQuery),
+  component: Dashboard,
+  errorComponent: ({ error }) => <p className="p-8">{error instanceof Error ? error.message : "Error"}</p>,
+  notFoundComponent: () => <p className="p-8">Not found</p>,
+});
+
+const field = "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm";
+
+function Dashboard() {
+  const { data } = useSuspenseQuery(dataQuery);
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [panel, setPanel] = useState<"" | "customer" | "loan">("");
+  const [payFor, setPayFor] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+
+  const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
+  const run = useMutation({
+    mutationFn: async (fn: () => PromiseLike<{ error: unknown }>) => {
+      const { error } = await fn();
+      if (error) throw new Error("Save failed");
+    },
+    onSuccess: () => {
+      setPanel("");
+      setPayFor(null);
+      void refresh();
+    },
+  });
+
+  const custName = (id: string) => data.customers.find((c) => c.id === id)?.name ?? "—";
+  const rows = data.loans.map((loan) => {
+    const paid = data.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
+    return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
+  }).filter((r) => custName(r.loan.customer_id).toLowerCase().includes(search.toLowerCase()));
+
+  const totals = rows.reduce((t, r) => ({
+    lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
+  }), { lent: 0, balance: 0, overdue: 0, collected: 0 });
+
+  async function signOut() {
+    await qc.cancelQueries();
+    qc.clear();
+    await supabase.auth.signOut();
+    navigate({ to: "/auth", replace: true });
+  }
+
+  function form(e: React.FormEvent<HTMLFormElement>) {
+    const f = new FormData(e.currentTarget);
+    e.preventDefault();
+    return (k: string) => String(f.get(k) ?? "").trim();
+  }
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="bg-primary text-primary-foreground">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-5">
+          <div className="min-w-0">
+            <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
+            <p className="text-sm opacity-75">Loan ledger</p>
+          </div>
+          <button onClick={signOut} className="shrink-0 rounded-lg border border-primary-foreground/30 px-3 py-1.5 text-sm">Sign out</button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 py-8">
+        <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {[["Total lent", totals.lent], ["Collected", totals.collected], ["Outstanding", totals.balance], ["Overdue now", totals.overdue]].map(([k, v], i) => (
+            <div key={k} className={`rounded-xl border p-4 ${i === 3 ? "border-accent bg-accent/20" : "bg-card"}`}>
+              <p className="text-xs uppercase tracking-wider text-muted-foreground">{k}</p>
+              <p className="mt-1 font-display text-2xl">{inr(Number(v))}</p>
+            </div>
+          ))}
+        </section>
+
+        <div className="mt-8 flex flex-wrap gap-2">
+          <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
+          <button onClick={() => setPanel("loan")} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
+          <input placeholder="Search customer…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+        </div>
+
+        {panel === "customer" && (
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("customers").insert({ name: g("name"), phone: g("phone") || null, address: g("address") || null })); }}>
+            <label className="text-sm">Name<input name="name" required className={field} /></label>
+            <label className="text-sm">Phone<input name="phone" className={field} /></label>
+            <label className="text-sm">Address<input name="address" className={field} /></label>
+            <div className="flex gap-2 md:col-span-3"><button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save customer</button><button type="button" onClick={() => setPanel("")} className="text-sm text-muted-foreground">Cancel</button></div>
+          </form>
+        )}
+
+        {panel === "loan" && (
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("loans").insert({ customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") })); }}>
+            <label className="text-sm">Customer<select name="customer" required className={field}>{data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            <label className="text-sm">Amount (₹)<input name="principal" type="number" min="1" required className={field} /></label>
+            <label className="text-sm">Interest % / year<input name="rate" type="number" step="0.01" min="0" defaultValue="12" required className={field} /></label>
+            <label className="text-sm">Months<input name="months" type="number" min="1" defaultValue="12" required className={field} /></label>
+            <label className="text-sm">Start date<input name="start" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
+            <div className="flex gap-2 md:col-span-5"><button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save loan</button><button type="button" onClick={() => setPanel("")} className="text-sm text-muted-foreground">Cancel</button></div>
+          </form>
+        )}
+        {run.isError && <p className="mt-2 text-sm text-destructive">Could not save. Please try again.</p>}
+
+        <section className="mt-6 overflow-x-auto rounded-xl border bg-card">
+          <table className="w-full text-sm">
+            <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
+              <tr>{["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
+            </thead>
+            <tbody>
+              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">No loans yet. Add a customer, then a loan.</td></tr>}
+              {rows.map(({ loan, s }) => (
+                <Fragment key={loan.id}>
+                  <tr className="border-t">
+                    <td className="px-4 py-3 font-medium">{custName(loan.customer_id)}<div className="text-xs text-muted-foreground">from {loan.start_date} · {loan.months} mo</div></td>
+                    <td className="px-4 py-3">{inr(Number(loan.principal))}</td>
+                    <td className="px-4 py-3">{Number(loan.annual_rate)}%</td>
+                    <td className="px-4 py-3">{inr(s.emi)}</td>
+                    <td className="px-4 py-3">{inr(s.paid)}</td>
+                    <td className="px-4 py-3">{s.balance <= 0 ? <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span> : inr(s.balance)}</td>
+                    <td className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>{inr(s.overdue)}</td>
+                    <td className="px-4 py-3 text-right"><button onClick={() => setPayFor(payFor === loan.id ? null : loan.id)} className="rounded-lg border px-3 py-1 text-xs">Record payment</button></td>
+                  </tr>
+                  {payFor === loan.id && (
+                    <tr className="bg-muted/50">
+                      <td colSpan={8} className="px-4 py-3">
+                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("repayments").insert({ loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") || null })); }}>
+                          <label className="text-sm">Amount (₹)<input name="amount" type="number" min="1" required defaultValue={Math.round(s.emi)} className={field} /></label>
+                          <label className="text-sm">Date<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
+                          <label className="text-sm">Note<input name="note" className={field} /></label>
+                          <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save</button>
+                        </form>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      </main>
+    </div>
+  );
+}

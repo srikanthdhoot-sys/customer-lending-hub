@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- Loan math (EMI, balance, overdue) lives in src/lib/emi.ts with tests in src/test/emi.test.ts — single source for all screens.
+- All ledger tables are owner-scoped via owner_id = auth.uid() RLS — each signed-in user sees only their own records.

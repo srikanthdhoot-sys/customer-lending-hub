@@ -1,0 +1,11 @@
+CREATE TABLE public.customers (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL DEFAULT auth.uid(), name text NOT NULL, phone text, address text, notes text, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.loans (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL DEFAULT auth.uid(), customer_id uuid NOT NULL REFERENCES public.customers(id) ON DELETE CASCADE, principal numeric NOT NULL, annual_rate numeric NOT NULL DEFAULT 0, months int NOT NULL, start_date date NOT NULL DEFAULT current_date, status text NOT NULL DEFAULT 'active', created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.repayments (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), owner_id uuid NOT NULL DEFAULT auth.uid(), loan_id uuid NOT NULL REFERENCES public.loans(id) ON DELETE CASCADE, amount numeric NOT NULL, paid_on date NOT NULL DEFAULT current_date, note text, created_at timestamptz NOT NULL DEFAULT now());
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.customers, public.loans, public.repayments TO authenticated;
+GRANT ALL ON public.customers, public.loans, public.repayments TO service_role;
+ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.loans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.repayments ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "own customers" ON public.customers FOR ALL TO authenticated USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
+CREATE POLICY "own loans" ON public.loans FOR ALL TO authenticated USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
+CREATE POLICY "own repayments" ON public.repayments FOR ALL TO authenticated USING (owner_id = auth.uid()) WITH CHECK (owner_id = auth.uid());
