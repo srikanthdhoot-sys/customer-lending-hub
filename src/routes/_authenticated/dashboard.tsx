@@ -3,6 +3,7 @@ import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@ta
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { inr, loanSummary } from "@/lib/emi";
+import { STATUS_FILTERS, statusCounts, statusesByCustomer, type StatusFilter } from "@/lib/filters";
 import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
@@ -44,6 +45,8 @@ function Dashboard() {
   const [panel, setPanel] = useState<"" | "customer" | "loan">("");
   const [payFor, setPayFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState<StatusFilter>("All");
+  const [loanFor, setLoanFor] = useState("");
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
@@ -59,12 +62,21 @@ function Dashboard() {
   });
 
   const custName = (id: string) => data.customers.find((c) => c.id === id)?.name ?? "—";
-  const rows = data.loans.map((loan) => {
+  const status = statusesByCustomer(data.customers, data.loans, data.repayments);
+  const counts = statusCounts(status);
+  const q = search.toLowerCase();
+
+  const all = data.loans.map((loan) => {
     const paid = data.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
     return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
-  }).filter((r) => custName(r.loan.customer_id).toLowerCase().includes(search.toLowerCase()));
+  });
 
-  const totals = rows.reduce((t, r) => ({
+  const rows = all.filter((r) => custName(r.loan.customer_id).toLowerCase().includes(q)
+    && (filter === "All" || status.get(r.loan.customer_id) === filter));
+
+  const loanFree = data.customers.filter((c) => status.get(c.id) === "No loan" && c.name.toLowerCase().includes(q));
+
+  const totals = all.reduce((t, r) => ({
     lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
   }), { lent: 0, balance: 0, overdue: 0, collected: 0 });
 
@@ -105,9 +117,24 @@ function Dashboard() {
 
         <div className="mt-8 flex flex-wrap gap-2">
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
-          <button onClick={() => setPanel("loan")} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
+          <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
           <button onClick={() => void exportAllCustomers(data.customers, data.loans, data.repayments)} disabled={!data.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export all (Excel)</button>
           <input placeholder="Search customer…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          {STATUS_FILTERS.map((f) => {
+            const on = filter === f;
+            return (
+              <button key={f} onClick={() => setFilter(f)} aria-pressed={on}
+                className={`rounded-full border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}>
+                {f}<span className={`ml-1.5 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>{counts[f]}</span>
+              </button>
+            );
+          })}
+          {filter !== "All" && (
+            <button onClick={() => setFilter("All")} className="ml-auto text-sm text-muted-foreground underline">Show all</button>
+          )}
         </div>
 
         {panel === "customer" && (
@@ -121,7 +148,7 @@ function Dashboard() {
 
         {panel === "loan" && (
           <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("loans").insert({ customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") })); }}>
-            <label className="text-sm">Customer<select name="customer" required className={field}>{data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            <label className="text-sm">Customer<select name="customer" required defaultValue={loanFor || undefined} className={field}>{data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <label className="text-sm">Amount (₹)<input name="principal" type="number" min="1" required className={field} /></label>
             <label className="text-sm">Interest % / year<input name="rate" type="number" step="0.01" min="0" defaultValue="12" required className={field} /></label>
             <label className="text-sm">Months<input name="months" type="number" min="1" defaultValue="12" required className={field} /></label>
@@ -131,13 +158,35 @@ function Dashboard() {
         )}
         {run.isError && <p className="mt-2 text-sm text-destructive">Could not save. Please try again.</p>}
 
+        {filter === "No loan" && (
+          <section className="mt-4 rounded-xl border bg-card p-5">
+            <h2 className="font-display text-lg">Customers with no loan</h2>
+            {loanFree.length === 0 ? (
+              <p className="mt-2 text-sm text-muted-foreground">Everyone already has a loan.</p>
+            ) : (
+              <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                {loanFree.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{c.name}</p>
+                      <p className="truncate text-xs text-muted-foreground">{[c.phone, c.address].filter(Boolean).join(" · ") || "No contact details"}</p>
+                    </div>
+                    <button onClick={() => { setLoanFor(c.id); setPanel("loan"); }} className="shrink-0 rounded-lg border px-3 py-1 text-xs">+ Loan</button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {filter !== "No loan" && (
         <section className="mt-6 overflow-x-auto rounded-xl border bg-card">
           <table className="w-full text-sm">
             <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
               <tr>{["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
             </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">No loans yet. Add a customer, then a loan.</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">{filter === "All" ? "No loans yet. Add a customer, then a loan." : `No ${filter.toLowerCase()} customers${search ? " match your search" : "."}`}</td></tr>}
               {rows.map(({ loan, s }) => (
                 <Fragment key={loan.id}>
                   <tr className="border-t">
@@ -168,6 +217,7 @@ function Dashboard() {
             </tbody>
           </table>
         </section>
+        )}
       </main>
     </div>
   );
