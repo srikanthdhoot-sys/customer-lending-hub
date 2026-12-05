@@ -28,3 +28,20 @@ export function statusCounts(statuses: Map<string, string>): Record<StatusFilter
   for (const s of statuses.values()) if (s === "Active" || s === "Overdue" || s === "Closed" || s === "No loan") counts[s] += 1;
   return counts;
 }
+
+type Searchable = { name: string; phone?: string | null };
+
+const digits = (s: string) => s.replace(/\D/g, "");
+
+/**
+ * Does this customer match the search box? Matches a name fragment (any case)
+ * or a phone fragment typed with or without spaces, dashes or a +91 prefix.
+ * An empty search matches everyone.
+ */
+export function matchesQuery(c: Searchable, q: string): boolean {
+  const needle = q.trim().toLowerCase();
+  if (!needle) return true;
+  if (c.name.toLowerCase().includes(needle)) return true;
+  const numbers = digits(needle);
+  return numbers.length > 0 && digits(c.phone ?? "").includes(numbers);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATUS_FILTERS, statusCounts, statusesByCustomer } from "@/lib/filters";
+import { matchesQuery, STATUS_FILTERS, statusCounts, statusesByCustomer } from "@/lib/filters";
 
 const PAST = "2020-01-01"; // every EMI of a 12-month loan is due
 const FUTURE = "2099-01-01"; // no EMI is due yet
@@ -47,5 +47,32 @@ describe("statusCounts", () => {
   });
   it("offers exactly the four groups plus All", () => {
     expect([...STATUS_FILTERS]).toEqual(["All", "Active", "Overdue", "Closed", "No loan"]);
+  });
+});
+
+describe("matchesQuery", () => {
+  const govind = { name: "Govind Sharma", phone: "+91 98765 43210" };
+  const sonu = { name: "Sonu", phone: null };
+
+  it("matches a name fragment in any case", () => {
+    expect(matchesQuery(govind, "gov")).toBe(true);
+    expect(matchesQuery(govind, "SHARMA")).toBe(true);
+  });
+  it("matches phone digits typed without spaces", () => {
+    expect(matchesQuery(govind, "98765")).toBe(true);
+    expect(matchesQuery(govind, "43210")).toBe(true);
+  });
+  it("matches a phone typed with spaces or a +91 prefix", () => {
+    expect(matchesQuery(govind, "+91 98765")).toBe(true);
+    expect(matchesQuery(govind, "98765 43")).toBe(true);
+  });
+  it("does not match a different name or number", () => {
+    expect(matchesQuery(govind, "98766")).toBe(false);
+    expect(matchesQuery(sonu, "98765")).toBe(false);
+    expect(matchesQuery(sonu, "gov")).toBe(false);
+  });
+  it("an empty search matches everyone", () => {
+    expect(matchesQuery(sonu, "")).toBe(true);
+    expect(matchesQuery(sonu, "   ")).toBe(true);
   });
 });

@@ -3,7 +3,7 @@ import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@ta
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { inr, loanSummary } from "@/lib/emi";
-import { STATUS_FILTERS, statusCounts, statusesByCustomer, type StatusFilter } from "@/lib/filters";
+import { matchesQuery, STATUS_FILTERS, statusCounts, statusesByCustomer, type StatusFilter } from "@/lib/filters";
 import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
@@ -62,19 +62,22 @@ function Dashboard() {
   });
 
   const custName = (id: string) => data.customers.find((c) => c.id === id)?.name ?? "—";
+  const byId = new Map(data.customers.map((c) => [c.id, c]));
   const status = statusesByCustomer(data.customers, data.loans, data.repayments);
   const counts = statusCounts(status);
-  const q = search.toLowerCase();
+  const q = search;
 
   const all = data.loans.map((loan) => {
     const paid = data.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
     return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
   });
 
-  const rows = all.filter((r) => custName(r.loan.customer_id).toLowerCase().includes(q)
-    && (filter === "All" || status.get(r.loan.customer_id) === filter));
+  const rows = all.filter((r) => {
+    const c = byId.get(r.loan.customer_id);
+    return !!c && matchesQuery(c, q) && (filter === "All" || status.get(r.loan.customer_id) === filter);
+  });
 
-  const loanFree = data.customers.filter((c) => status.get(c.id) === "No loan" && c.name.toLowerCase().includes(q));
+  const loanFree = data.customers.filter((c) => status.get(c.id) === "No loan" && matchesQuery(c, q));
 
   const totals = all.reduce((t, r) => ({
     lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
@@ -119,7 +122,7 @@ function Dashboard() {
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
           <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
           <button onClick={() => void exportAllCustomers(data.customers, data.loans, data.repayments)} disabled={!data.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export all (Excel)</button>
-          <input placeholder="Search customer…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+          <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -162,7 +165,7 @@ function Dashboard() {
           <section className="mt-4 rounded-xl border bg-card p-5">
             <h2 className="font-display text-lg">Customers with no loan</h2>
             {loanFree.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">Everyone already has a loan.</p>
+              <p className="mt-2 text-sm text-muted-foreground">{search.trim() ? `No customers match “${search.trim()}”.` : "Everyone already has a loan."}</p>
             ) : (
               <ul className="mt-3 grid gap-2 md:grid-cols-2">
                 {loanFree.map((c) => (
@@ -186,7 +189,7 @@ function Dashboard() {
               <tr>{["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
             </thead>
             <tbody>
-              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">{filter === "All" ? "No loans yet. Add a customer, then a loan." : `No ${filter.toLowerCase()} customers${search ? " match your search" : "."}`}</td></tr>}
+              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">{search.trim() ? `No customers match “${search.trim()}”.` : filter === "All" ? "No loans yet. Add a customer, then a loan." : `No ${filter.toLowerCase()} customers.`}</td></tr>}
               {rows.map(({ loan, s }) => (
                 <Fragment key={loan.id}>
                   <tr className="border-t">
