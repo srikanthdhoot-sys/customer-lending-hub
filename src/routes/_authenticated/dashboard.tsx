@@ -3,7 +3,18 @@ import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@ta
 import { Fragment, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { inr, loanSummary } from "@/lib/emi";
-import { matchesQuery, STATUS_FILTERS, statusCounts, statusesByCustomer, type StatusFilter } from "@/lib/filters";
+import {
+  matchesQuery,
+  SORT_FIELDS,
+  SORT_LABELS,
+  sortRows,
+  STATUS_FILTERS,
+  statusCounts,
+  statusesByCustomer,
+  type SortDir,
+  type SortField,
+  type StatusFilter,
+} from "@/lib/filters";
 import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
@@ -47,6 +58,8 @@ function Dashboard() {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("All");
   const [loanFor, setLoanFor] = useState("");
+  const [sort, setSort] = useState<SortField>("name");
+  const [dir, setDir] = useState<SortDir>("asc");
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
@@ -72,12 +85,24 @@ function Dashboard() {
     return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
   });
 
-  const rows = all.filter((r) => {
-    const c = byId.get(r.loan.customer_id);
-    return !!c && matchesQuery(c, q) && (filter === "All" || status.get(r.loan.customer_id) === filter);
-  });
+  const rows = sortRows(
+    all.flatMap((r) => {
+      const c = byId.get(r.loan.customer_id);
+      return c && matchesQuery(c, q) && (filter === "All" || status.get(r.loan.customer_id) === filter)
+        ? [{ loan: r.loan, s: r.s, name: c.name, balance: r.s.balance, overdue: r.s.overdue }]
+        : [];
+    }),
+    sort,
+    dir,
+  );
 
-  const loanFree = data.customers.filter((c) => status.get(c.id) === "No loan" && matchesQuery(c, q));
+  const loanFree = sortRows(
+    data.customers
+      .filter((c) => status.get(c.id) === "No loan" && matchesQuery(c, q))
+      .map((c) => ({ ...c, balance: 0, overdue: 0 })),
+    sort,
+    dir,
+  );
 
   const totals = all.reduce((t, r) => ({
     lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
@@ -122,7 +147,31 @@ function Dashboard() {
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
           <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
           <button onClick={() => void exportAllCustomers(data.customers, data.loans, data.repayments)} disabled={!data.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export all (Excel)</button>
-          <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="ml-auto rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              Sort by
+              <select
+                value={sort}
+                onChange={(e) => {
+                  const f = e.target.value as SortField;
+                  setSort(f);
+                  setDir(f === "name" ? "asc" : "desc");
+                }}
+                className="rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground"
+              >
+                {SORT_FIELDS.map((f) => <option key={f} value={f}>{SORT_LABELS[f]}</option>)}
+              </select>
+            </label>
+            <button
+              onClick={() => setDir(dir === "asc" ? "desc" : "asc")}
+              aria-label={dir === "asc" ? "Switch to highest first" : "Switch to lowest first"}
+              title={dir === "asc" ? "Lowest first — click for highest first" : "Highest first — click for lowest first"}
+              className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
+            >
+              {dir === "asc" ? "↑ A–Z / low" : "↓ Z–A / high"}
+            </button>
+          </div>
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2">

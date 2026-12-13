@@ -29,6 +29,34 @@ export function statusCounts(statuses: Map<string, string>): Record<StatusFilter
   return counts;
 }
 
+/** The three columns the customer list can be sorted by. */
+export const SORT_FIELDS = ["name", "balance", "overdue"] as const;
+export type SortField = (typeof SORT_FIELDS)[number];
+export type SortDir = "asc" | "desc";
+
+export const SORT_LABELS: Record<SortField, string> = {
+  name: "Name",
+  balance: "Outstanding balance",
+  overdue: "Overdue amount",
+};
+
+type Sortable = { name: string; balance: number; overdue: number };
+
+/**
+ * Sort a list of customers/loans by name, outstanding balance or overdue amount.
+ * Equal values fall back to name so the order is always the same, and the
+ * input array is never modified.
+ */
+export function sortRows<T extends Sortable>(rows: T[], field: SortField, dir: SortDir = "asc"): T[] {
+  const sign = dir === "asc" ? 1 : -1;
+  const byName = (a: T, b: T) => a.name.localeCompare(b.name, "en", { sensitivity: "base" });
+  return [...rows].sort((a, b) => {
+    if (field === "name") return sign * byName(a, b);
+    const diff = field === "balance" ? a.balance - b.balance : a.overdue - b.overdue;
+    return diff !== 0 ? sign * diff : byName(a, b);
+  });
+}
+
 type Searchable = { name: string; phone?: string | null };
 
 const digits = (s: string) => s.replace(/\D/g, "");

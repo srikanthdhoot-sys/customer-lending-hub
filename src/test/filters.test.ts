@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesQuery, STATUS_FILTERS, statusCounts, statusesByCustomer } from "@/lib/filters";
+import { matchesQuery, SORT_FIELDS, sortRows, STATUS_FILTERS, statusCounts, statusesByCustomer } from "@/lib/filters";
 
 const PAST = "2020-01-01"; // every EMI of a 12-month loan is due
 const FUTURE = "2099-01-01"; // no EMI is due yet
@@ -74,5 +74,47 @@ describe("matchesQuery", () => {
   it("an empty search matches everyone", () => {
     expect(matchesQuery(sonu, "")).toBe(true);
     expect(matchesQuery(sonu, "   ")).toBe(true);
+  });
+});
+
+describe("sortRows", () => {
+  const rows = [
+    { name: "Sonu", balance: 40000, overdue: 12000 },
+    { name: "govind", balance: 90000, overdue: 0 },
+    { name: "Amit", balance: 40000, overdue: 500 },
+  ];
+  const names = (r: typeof rows) => r.map((x) => x.name);
+
+  it("offers exactly name, outstanding balance and overdue", () => {
+    expect([...SORT_FIELDS]).toEqual(["name", "balance", "overdue"]);
+  });
+
+  it("sorts by name A to Z, ignoring letter case", () => {
+    expect(names(sortRows(rows, "name", "asc"))).toEqual(["Amit", "govind", "Sonu"]);
+  });
+
+  it("sorts by name Z to A", () => {
+    expect(names(sortRows(rows, "name", "desc"))).toEqual(["Sonu", "govind", "Amit"]);
+  });
+
+  it("sorts by outstanding balance highest first", () => {
+    expect(names(sortRows(rows, "balance", "desc"))).toEqual(["govind", "Amit", "Sonu"]);
+  });
+
+  it("sorts by outstanding balance lowest first, ties by name", () => {
+    expect(names(sortRows(rows, "balance", "asc"))).toEqual(["Amit", "Sonu", "govind"]);
+  });
+
+  it("sorts by overdue amount highest first", () => {
+    expect(names(sortRows(rows, "overdue", "desc"))).toEqual(["Sonu", "Amit", "govind"]);
+  });
+
+  it("sorts by overdue amount lowest first", () => {
+    expect(names(sortRows(rows, "overdue", "asc"))).toEqual(["govind", "Amit", "Sonu"]);
+  });
+
+  it("leaves the original list untouched", () => {
+    sortRows(rows, "balance", "desc");
+    expect(names(rows)).toEqual(["Sonu", "govind", "Amit"]);
   });
 });
