@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { supabase } from "@/integrations/supabase/client";
+import { useServerFn } from "@tanstack/react-start";
+import { addCustomer, addLoan, addRepayment, getLedger, lockApp } from "@/lib/ledger.functions";
 import { inr, loanSummary } from "@/lib/emi";
 import {
   matchesQuery,
@@ -19,15 +20,7 @@ import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
   queryKey: ["ledger"],
-  queryFn: async () => {
-    const [c, l, r] = await Promise.all([
-      supabase.from("customers").select("*").order("name"),
-      supabase.from("loans").select("*").order("created_at", { ascending: false }),
-      supabase.from("repayments").select("*").order("paid_on", { ascending: false }),
-    ]);
-    if (c.error || l.error || r.error) throw new Error("Could not load your records");
-    return { customers: c.data, loans: l.data, repayments: r.data };
-  },
+  queryFn: () => getLedger(),
 });
 
 export const Route = createFileRoute("/_authenticated/dashboard")({
@@ -53,6 +46,10 @@ function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const lock = useServerFn(lockApp);
+  const saveCustomer = useServerFn(addCustomer);
+  const saveLoan = useServerFn(addLoan);
+  const savePayment = useServerFn(addRepayment);
   const [panel, setPanel] = useState<"" | "customer" | "loan">("");
   const [payFor, setPayFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -63,10 +60,7 @@ function Dashboard() {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
-    mutationFn: async (fn: () => PromiseLike<{ error: unknown }>) => {
-      const { error } = await fn();
-      if (error) throw new Error("Save failed");
-    },
+    mutationFn: async (fn: () => Promise<unknown>) => { await fn(); },
     onSuccess: () => {
       setPanel("");
       setPayFor(null);
@@ -111,8 +105,8 @@ function Dashboard() {
   async function signOut() {
     await qc.cancelQueries();
     qc.clear();
-    await supabase.auth.signOut();
-    navigate({ to: "/auth", replace: true });
+    await lock();
+    navigate({ to: "/unlock", replace: true });
   }
 
   function form(e: React.FormEvent<HTMLFormElement>) {
@@ -129,7 +123,7 @@ function Dashboard() {
             <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
             <p className="text-sm opacity-75">Loan ledger</p>
           </div>
-          <button onClick={signOut} className="shrink-0 rounded-lg border border-primary-foreground/30 px-3 py-1.5 text-sm">Sign out</button>
+          <button onClick={signOut} className="shrink-0 rounded-lg border border-primary-foreground/30 px-3 py-1.5 text-sm">Lock</button>
         </div>
       </header>
 
@@ -190,7 +184,7 @@ function Dashboard() {
         </div>
 
         {panel === "customer" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("customers").insert({ name: g("name"), phone: g("phone") || null, address: g("address") || null })); }}>
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => saveCustomer({ data: { name: g("name"), phone: g("phone"), address: g("address") } })); }}>
             <label className="text-sm">Name<input name="name" required className={field} /></label>
             <label className="text-sm">Phone<input name="phone" className={field} /></label>
             <label className="text-sm">Address<input name="address" className={field} /></label>
@@ -199,7 +193,7 @@ function Dashboard() {
         )}
 
         {panel === "loan" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("loans").insert({ customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") })); }}>
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => saveLoan({ data: { customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") } })); }}>
             <label className="text-sm">Customer<select name="customer" required defaultValue={loanFor || undefined} className={field}>{data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <label className="text-sm">Amount (₹)<input name="principal" type="number" min="1" required className={field} /></label>
             <label className="text-sm">Interest % / year<input name="rate" type="number" step="0.01" min="0" defaultValue="12" required className={field} /></label>
@@ -255,7 +249,7 @@ function Dashboard() {
                   {payFor === loan.id && (
                     <tr className="bg-muted/50">
                       <td colSpan={8} className="px-4 py-3">
-                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => supabase.from("repayments").insert({ loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") || null })); }}>
+                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => savePayment({ data: { loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") } })); }}>
                           <label className="text-sm">Amount (₹)<input name="amount" type="number" min="1" required defaultValue={Math.round(s.emi)} className={field} /></label>
                           <label className="text-sm">Date<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
                           <label className="text-sm">Note<input name="note" className={field} /></label>
