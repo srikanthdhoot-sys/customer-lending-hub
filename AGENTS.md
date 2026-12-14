@@ -31,3 +31,4 @@ use the editor.
 
 - Loan math (EMI, balance, overdue) lives in src/lib/emi.ts with tests in src/test/emi.test.ts — single source for all screens.
 - Access is one shared password (SITE_PASSWORD, encrypted session cookie); all ledger reads/writes go through gated server fns in src/lib/ledger.functions.ts using the admin client — browser never queries tables directly (RLS stays on as a backstop).
+- Unlock submission releases busy state in finally, and ledger error recovery resets Query errors and invalidates Router loaders so temporary connection failures remain retryable.

@@ -1,5 +1,5 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMutation, useQueryClient, useSuspenseQuery, queryOptions } from "@tanstack/react-query";
+import { createFileRoute, useNavigate, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
+import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { addCustomer, addLoan, addRepayment, getLedger, lockApp } from "@/lib/ledger.functions";
@@ -36,11 +36,36 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
   }),
   loader: ({ context }) => context.queryClient.ensureQueryData(dataQuery),
   component: Dashboard,
-  errorComponent: ({ error }) => <p className="p-8">{error instanceof Error ? error.message : "Error"}</p>,
+  errorComponent: LedgerError,
   notFoundComponent: () => <p className="p-8">Not found</p>,
 });
 
 const field = "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm";
+
+function LedgerError({ reset }: ErrorComponentProps) {
+  const router = useRouter();
+  const queryError = useQueryErrorResetBoundary();
+  const [busy, setBusy] = useState(false);
+
+  async function retry() {
+    setBusy(true);
+    queryError.reset();
+    try {
+      await router.invalidate();
+      reset();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-md p-8">
+      <h1 className="font-display text-2xl">Your records couldn’t load</h1>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground">The connection is unavailable. Please try again. Your records have not been changed.</p>
+      <button onClick={() => void retry()} disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-60">{busy ? "Loading…" : "Try again"}</button>
+    </div>
+  );
+}
 
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
