@@ -1,8 +1,8 @@
 import { createFileRoute, useNavigate, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { useServerFn } from "@tanstack/react-start";
-import { addCustomer, addLoan, addRepayment, getLedger, lockApp } from "@/lib/ledger.functions";
+import { addCustomer, addLoan, addRepayment, getLedger, lockApp, backupBlob, restoreBackup } from "@/lib/device-ledger";
+import { downloadBackup } from "@/lib/device-backup";
 import { inr, loanSummary } from "@/lib/emi";
 import {
   matchesQuery,
@@ -61,8 +61,9 @@ function LedgerError({ reset }: ErrorComponentProps) {
   return (
     <div className="mx-auto max-w-md p-8">
       <h1 className="font-display text-2xl">Your records couldn’t load</h1>
-      <p role="alert" className="mt-2 text-sm text-muted-foreground">The connection is unavailable. Please try again. Your records have not been changed.</p>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground">Device storage could not be read. Please try again or reopen your ledger. Your records have not been changed.</p>
       <button onClick={() => void retry()} disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-60">{busy ? "Loading…" : "Try again"}</button>
+      <button onClick={() => { void lockApp().then(() => router.navigate({ to: "/unlock" })); }} className="ml-3 text-sm underline">Reopen ledger</button>
     </div>
   );
 }
@@ -71,10 +72,15 @@ function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const lock = useServerFn(lockApp);
-  const saveCustomer = useServerFn(addCustomer);
-  const saveLoan = useServerFn(addLoan);
-  const savePayment = useServerFn(addRepayment);
+  const lock = lockApp;
+  const saveCustomer = addCustomer;
+  const saveLoan = addLoan;
+  const savePayment = addRepayment;
+  const [backup, setBackup] = useState<Blob | null>(null);
+  const [backupError, setBackupError] = useState("");
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [restored, setRestored] = useState(false);
   const [panel, setPanel] = useState<"" | "customer" | "loan">("");
   const [payFor, setPayFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -87,6 +93,7 @@ function Dashboard() {
   const run = useMutation({
     mutationFn: async (fn: () => Promise<unknown>) => { await fn(); },
     onSuccess: () => {
+      setBackup(null);
       setPanel("");
       setPayFor(null);
       void refresh();
@@ -146,13 +153,36 @@ function Dashboard() {
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-5">
           <div className="min-w-0">
             <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
-            <p className="text-sm opacity-75">Loan ledger</p>
+            <p className="text-sm opacity-75">Device-only loan ledger</p>
           </div>
           <button onClick={signOut} className="shrink-0 rounded-lg border border-primary-foreground/30 px-3 py-1.5 text-sm">Lock</button>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-8">
+        <section className="mb-6 rounded-xl border bg-card p-4">
+          <p className="text-sm">Saved only in this browser on this device, encrypted with your device password. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger.</p>
+          <p className="mt-2 text-xs text-muted-foreground">Previous Cloud records are not automatically included. They have not been deleted. Preview and published addresses each have separate device storage.</p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            {backup ? <button onClick={() => downloadBackup(backup)} className="rounded-lg border px-3 py-2 text-sm">Download encrypted backup</button> : <button disabled={backupBusy} onClick={async () => { setBackupBusy(true); setBackupError(""); try { setBackup(await backupBlob()); } catch { setBackupError("Could not prepare backup. Please try again."); } finally { setBackupBusy(false); } }} className="rounded-lg border px-3 py-2 text-sm">{backupBusy ? "Preparing…" : "Prepare backup"}</button>}
+            <button onClick={() => { setRestoreOpen(!restoreOpen); setRestored(false); }} className="rounded-lg border px-3 py-2 text-sm">Restore backup</button>
+          </div>
+          {backupError && <p role="alert" className="mt-2 text-sm text-destructive">{backupError}</p>}
+          {restored && <p role="status" className="mt-2 text-sm">Backup restored. Existing records were preserved.</p>}
+          {restoreOpen && <form className="mt-4 grid gap-3" onSubmit={async (e) => {
+            e.preventDefault(); const f = new FormData(e.currentTarget); const file = f.get("backup"); const password = String(f.get("backup-password") ?? "");
+            if (!(file instanceof File)) return;
+            setBackupBusy(true); setBackupError("");
+            try { await restoreBackup(file, password); setBackup(null); await refresh(); setRestoreOpen(false); setRestored(true); }
+            catch (error) { setBackupError(error instanceof Error ? error.message : "Could not restore backup"); }
+            finally { setBackupBusy(false); }
+          }}>
+            <p className="text-xs text-muted-foreground">Choose an encrypted device backup and its original password. Missing records are added; conflicting records are rejected, not overwritten.</p>
+            <label className="text-sm">Backup file<input className={field} type="file" name="backup" accept=".json,application/json" required /></label>
+            <label className="text-sm">Backup password<input className={field} type="password" name="backup-password" autoComplete="off" required /></label>
+            <button disabled={backupBusy} className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{backupBusy ? "Restoring…" : "Add backup records"}</button>
+          </form>}
+        </section>
         <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {[["Total lent", totals.lent], ["Collected", totals.collected], ["Outstanding", totals.balance], ["Overdue now", totals.overdue]].map(([k, v], i) => (
             <div key={k} className={`rounded-xl border p-4 ${i === 3 ? "border-accent bg-accent/20" : "bg-card"}`}>
