@@ -30,5 +30,6 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Loan math (EMI, balance, overdue) lives in src/lib/emi.ts with tests in src/test/emi.test.ts — single source for all screens.
-- Access is one shared password (SITE_PASSWORD, encrypted session cookie); all ledger reads/writes go through gated server fns in src/lib/ledger.functions.ts using the admin client — browser never queries tables directly (RLS stays on as a backstop).
-- Unlock submission releases busy state in finally, and ledger error recovery resets Query errors and invalidates Router loaders so temporary connection failures remain retryable.
+- Active ledger reads/writes use browser-only IndexedDB in src/lib/device-ledger.ts without login; validate versioned records and serialize writes with navigator.locks to preserve data.
+- Legacy encrypted device ledgers require a one-time password conversion before writing version 2; never overwrite encrypted records on failure. Old Cloud server functions remain password-gated and RLS stays on; removing device login must not expose Cloud data.
+- Conversion releases busy state in finally, and ledger error recovery resets Query errors and invalidates Router loaders so temporary failures remain retryable.

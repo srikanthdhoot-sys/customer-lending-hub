@@ -1,8 +1,8 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// Old sign-in address; the app now opens with one shared password.
+// Old sign-in address; the app now opens the device ledger directly.
 export const Route = createFileRoute("/auth")({
   beforeLoad: () => {
-    throw redirect({ to: "/unlock", replace: true });
+    throw redirect({ to: "/dashboard", replace: true });
   },
 });

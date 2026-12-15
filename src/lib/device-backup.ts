@@ -2,7 +2,7 @@ export function downloadBackup(blob: Blob): void {
   const filename = `rameshwari-device-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const file = new File([blob], filename, { type: "application/json" });
   if (navigator.canShare?.({ files: [file] }) && matchMedia("(pointer: coarse)").matches) {
-    void navigator.share({ files: [file], title: "Encrypted ledger backup" }).catch(() => {});
+    void navigator.share({ files: [file], title: "Ledger backup" }).catch(() => {});
     return;
   }
   const url = URL.createObjectURL(blob);

@@ -1,7 +1,7 @@
-import { createFileRoute, useNavigate, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
+import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { addCustomer, addLoan, addRepayment, getLedger, lockApp, backupBlob, restoreBackup } from "@/lib/device-ledger";
+import { addCustomer, addLoan, addRepayment, getLedger, convertLegacyLedger, LEGACY_PASSWORD_REQUIRED, backupBlob, restoreBackup } from "@/lib/device-ledger";
 import { downloadBackup } from "@/lib/device-backup";
 import { inr, loanSummary } from "@/lib/emi";
 import {
@@ -42,10 +42,12 @@ export const Route = createFileRoute("/_authenticated/dashboard")({
 
 const field = "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm";
 
-function LedgerError({ reset }: ErrorComponentProps) {
+function LedgerError({ reset, error }: ErrorComponentProps) {
   const router = useRouter();
   const queryError = useQueryErrorResetBoundary();
   const [busy, setBusy] = useState(false);
+
+  const [conversionError, setConversionError] = useState("");
 
   async function retry() {
     setBusy(true);
@@ -58,12 +60,29 @@ function LedgerError({ reset }: ErrorComponentProps) {
     }
   }
 
+  if (error instanceof Error && error.message === LEGACY_PASSWORD_REQUIRED) return (
+    <div className="mx-auto max-w-md p-8">
+      <h1 className="font-display text-2xl">Keep your previous device records</h1>
+      <p className="mt-2 text-sm">Your old records are encrypted. Enter their previous password once to remove the password protection without losing them. After this, the ledger opens directly.</p>
+      <form onSubmit={async (e) => {
+        e.preventDefault(); const password = String(new FormData(e.currentTarget).get("password") ?? "");
+        setBusy(true); setConversionError("");
+        try { await convertLegacyLedger(password); await retry(); }
+        catch (err) { setConversionError(err instanceof Error ? err.message : "Could not convert records. Nothing was changed."); }
+        finally { setBusy(false); }
+      }}>
+        <label className="mt-4 block text-sm">Previous device password<input className={field} type="password" name="password" autoComplete="current-password" required /></label>
+        {conversionError && <p role="alert" className="mt-2 text-sm text-destructive">{conversionError}</p>}
+        <button disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{busy ? "Converting…" : "Keep records and remove password"}</button>
+      </form>
+    </div>
+  );
+
   return (
     <div className="mx-auto max-w-md p-8">
       <h1 className="font-display text-2xl">Your records couldn’t load</h1>
-      <p role="alert" className="mt-2 text-sm text-muted-foreground">Device storage could not be read. Please try again or reopen your ledger. Your records have not been changed.</p>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground">Device storage could not be read. Please try again. Your records have not been changed.</p>
       <button onClick={() => void retry()} disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-60">{busy ? "Loading…" : "Try again"}</button>
-      <button onClick={() => { void lockApp().then(() => router.navigate({ to: "/unlock" })); }} className="ml-3 text-sm underline">Reopen ledger</button>
     </div>
   );
 }
@@ -71,8 +90,6 @@ function LedgerError({ reset }: ErrorComponentProps) {
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const qc = useQueryClient();
-  const navigate = useNavigate();
-  const lock = lockApp;
   const saveCustomer = addCustomer;
   const saveLoan = addLoan;
   const savePayment = addRepayment;
@@ -134,13 +151,6 @@ function Dashboard() {
     lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
   }), { lent: 0, balance: 0, overdue: 0, collected: 0 });
 
-  async function signOut() {
-    await qc.cancelQueries();
-    qc.clear();
-    await lock();
-    navigate({ to: "/unlock", replace: true });
-  }
-
   function form(e: React.FormEvent<HTMLFormElement>) {
     const f = new FormData(e.currentTarget);
     e.preventDefault();
@@ -155,16 +165,15 @@ function Dashboard() {
             <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
             <p className="text-sm opacity-75">Device-only loan ledger</p>
           </div>
-          <button onClick={signOut} className="shrink-0 rounded-lg border border-primary-foreground/30 px-3 py-1.5 text-sm">Lock</button>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-8">
         <section className="mb-6 rounded-xl border bg-card p-4">
-          <p className="text-sm">Saved only in this browser on this device, encrypted with your device password. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger.</p>
+          <p className="text-sm">Saved only in this browser on this device, with no login. Anyone using this browser profile can view and change records. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger.</p>
           <p className="mt-2 text-xs text-muted-foreground">Previous Cloud records are not automatically included. They have not been deleted. Preview and published addresses each have separate device storage.</p>
           <div className="mt-3 flex flex-wrap gap-3">
-            {backup ? <button onClick={() => downloadBackup(backup)} className="rounded-lg border px-3 py-2 text-sm">Download encrypted backup</button> : <button disabled={backupBusy} onClick={async () => { setBackupBusy(true); setBackupError(""); try { setBackup(await backupBlob()); } catch { setBackupError("Could not prepare backup. Please try again."); } finally { setBackupBusy(false); } }} className="rounded-lg border px-3 py-2 text-sm">{backupBusy ? "Preparing…" : "Prepare backup"}</button>}
+            {backup ? <button onClick={() => downloadBackup(backup)} className="rounded-lg border px-3 py-2 text-sm">Download backup</button> : <button disabled={backupBusy} onClick={async () => { setBackupBusy(true); setBackupError(""); try { setBackup(await backupBlob()); } catch { setBackupError("Could not prepare backup. Please try again."); } finally { setBackupBusy(false); } }} className="rounded-lg border px-3 py-2 text-sm">{backupBusy ? "Preparing…" : "Prepare backup"}</button>}
             <button onClick={() => { setRestoreOpen(!restoreOpen); setRestored(false); }} className="rounded-lg border px-3 py-2 text-sm">Restore backup</button>
           </div>
           {backupError && <p role="alert" className="mt-2 text-sm text-destructive">{backupError}</p>}
@@ -177,9 +186,9 @@ function Dashboard() {
             catch (error) { setBackupError(error instanceof Error ? error.message : "Could not restore backup"); }
             finally { setBackupBusy(false); }
           }}>
-            <p className="text-xs text-muted-foreground">Choose an encrypted device backup and its original password. Missing records are added; conflicting records are rejected, not overwritten.</p>
+            <p className="text-xs text-muted-foreground">Choose a device backup. New backups are not password-protected; keep them private. Only older encrypted backups need their original password. Missing records are added; conflicting records are rejected, not overwritten.</p>
             <label className="text-sm">Backup file<input className={field} type="file" name="backup" accept=".json,application/json" required /></label>
-            <label className="text-sm">Backup password<input className={field} type="password" name="backup-password" autoComplete="off" required /></label>
+            <label className="text-sm">Previous backup password (only for old encrypted backups)<input className={field} type="password" name="backup-password" autoComplete="off" /></label>
             <button disabled={backupBusy} className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{backupBusy ? "Restoring…" : "Add backup records"}</button>
           </form>}
         </section>

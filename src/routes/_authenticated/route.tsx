@@ -1,14 +1,7 @@
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { createIsomorphicFn } from "@tanstack/react-start";
-import { isDeviceUnlocked } from "@/lib/device-ledger";
+import { createFileRoute, Outlet } from "@tanstack/react-router";
 
-// Device records never enter SSR; this gate runs before the browser-only loader.
-const checkDevice = createIsomorphicFn().server(() => {}).client(() => {
-  if (!isDeviceUnlocked()) throw redirect({ to: "/unlock" });
-});
-
+// Device records load only in the browser. No login is required.
 export const Route = createFileRoute("/_authenticated")({
   ssr: false,
-  beforeLoad: () => checkDevice(),
   component: () => <Outlet />,
 });
