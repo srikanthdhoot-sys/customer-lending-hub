@@ -91,21 +91,25 @@ async function change(work: (ledger: DeviceLedger) => void): Promise<{ ok: true 
   });
 }
 
-export async function addCustomer({ data }: { data: z.input<typeof customerInput> }) {
+export async function addCustomer({ data, firm_id }: { data: z.input<typeof customerInput>; firm_id?: string }) {
   const input = customerInput.parse(data);
-  return change((ledger) => { ledger.customers.push({ ...input, phone: input.phone || null, address: input.address || null, id: crypto.randomUUID(), created_at: new Date().toISOString() }); });
+  return change((ledger) => {
+    checkFirm(ledger, firm_id);
+    ledger.customers.push({ ...input, ...(firm_id ? { firm_id } : {}), phone: input.phone || null, address: input.address || null, id: crypto.randomUUID(), created_at: new Date().toISOString() }); });
 }
-export async function addLoan({ data }: { data: z.input<typeof loanInput> }) {
+export async function addLoan({ data, firm_id }: { data: z.input<typeof loanInput>; firm_id?: string }) {
   const input = loanInput.parse(data);
   return change((ledger) => {
-    if (!ledger.customers.some((c) => c.id === input.customer_id)) throw new Error("Customer not found");
+    checkFirm(ledger, firm_id);
+    if (!ledger.customers.some((c) => c.id === input.customer_id && (!ledger.firms.length || c.firm_id === firm_id))) throw new Error("Customer not found");
     ledger.loans.push({ ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() });
   });
 }
-export async function addRepayment({ data }: { data: z.input<typeof paymentInput> }) {
+export async function addRepayment({ data, firm_id }: { data: z.input<typeof paymentInput>; firm_id?: string }) {
   const input = paymentInput.parse(data);
   return change((ledger) => {
-    if (!ledger.loans.some((l) => l.id === input.loan_id)) throw new Error("Loan not found");
+    checkFirm(ledger, firm_id);
+    if (!ledger.loans.some((l) => l.id === input.loan_id && (!ledger.firms.length || ledger.customers.some((c) => c.id === l.customer_id && c.firm_id === firm_id)))) throw new Error("Loan not found");
     ledger.repayments.push({ ...input, note: input.note || null, id: crypto.randomUUID(), created_at: new Date().toISOString() });
   });
 }
@@ -122,5 +126,25 @@ export async function restoreBackup(file: File, password = ""): Promise<void> {
     try { incoming = await decrypt(legacy.data, await derive(password, legacy.data.salt)); }
     catch { throw new Error("Wrong backup password or damaged backup"); }
   } else incoming = localLedger(value);
-  await change((ledger) => { Object.assign(ledger, mergeLedgers(ledger, incoming)); });
+  await change((ledger) => { if (ledger.firms.length && !incoming.firms.length && incoming.customers.length) throw new Error("This old backup has no firms. Keep it safe; it cannot be assigned automatically.");
+    Object.assign(ledger, mergeLedgers(ledger, incoming)); });
+}
+
+function checkFirm(ledger: DeviceLedger, firmId?: string) {
+  if (ledger.firms.length && !ledger.firms.some((f) => f.id === firmId)) throw new Error("Choose a firm before saving");
+  if (!ledger.firms.length && firmId) throw new Error("Firm not found");
+}
+
+/** Assign old records only to the firm the owner explicitly chooses. */
+export async function setupFirms(names: string[], existingIndex: number): Promise<{ ok: true }> {
+  const input = z.array(z.string().trim().min(1).max(200)).length(3).parse(names);
+  if (new Set(input.map((n) => n.toLowerCase())).size !== 3) throw new Error("Use three different firm names");
+  if (!Number.isInteger(existingIndex) || existingIndex < 0 || existingIndex > 2) throw new Error("Choose the firm for existing records");
+  return change((ledger) => {
+    if (ledger.firms.length) throw new Error("Firms are already set up");
+    ledger.firms = input.map((name) => ({ id: crypto.randomUUID(), name }));
+    const target = ledger.firms[existingIndex];
+    if (!target) throw new Error("Choose the firm for existing records");
+    ledger.customers = ledger.customers.map((c) => ({ ...c, firm_id: target.id }));
+  });
 }

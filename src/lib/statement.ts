@@ -39,14 +39,15 @@ export function customerStatus(statuses: string[]): string {
   return statuses.every((s) => s === "Closed") ? "Closed" : "Active";
 }
 
-export async function exportStatement(customer: string, loan: Loan, pays: Pay[]) {
+export async function exportStatement(customer: string, loan: Loan, pays: Pay[], firmName = "Rameshwari Financiers") {
   const ExcelJS = (await import("exceljs")).default;
   const paid = pays.reduce((s, p) => s + p.amount, 0);
   const s = loanSummary(loan, paid);
   const wb = new ExcelJS.Workbook();
+  wb.title = firmName;
   const ws = wb.addWorksheet("Statement");
   ws.columns = [{ width: 22 }, { width: 18 }, { width: 18 }, { width: 30 }];
-  ws.addRow(["Rameshwari Financiers"]).font = { bold: true, size: 14 };
+  ws.addRow([firmName]).font = { bold: true, size: 14 };
   ws.addRow(["Loan statement", new Date().toLocaleDateString("en-IN")]);
   ws.addRow([]);
   const info: [string, number | string, boolean][] = [
@@ -70,13 +71,14 @@ export async function exportStatement(customer: string, loan: Loan, pays: Pay[])
     r.getCell(2).numFmt = money;
     r.getCell(3).numFmt = money;
   }
-  await saveWorkbook(wb, `statement-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`);
+  await saveWorkbook(wb, `statement-${firmName.replace(/\W+/g, "-")}-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`);
 }
 
 /** One workbook: every customer with their loan status, plus a loan-by-loan sheet. */
-export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: Py[]) {
+export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: Py[], firmName = "Rameshwari Financiers") {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
+  wb.title = firmName;
 
   const perLoan = loans.map((loan) => {
     const paid = pays.filter((p) => p.loan_id === loan.id).reduce((t, p) => t + Number(p.amount), 0);
@@ -154,5 +156,5 @@ export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: P
   }
 
   const stamp = new Date().toISOString().slice(0, 10);
-  await saveWorkbook(wb, `rameshwari-financiers-customers-${stamp}.xlsx`);
+  await saveWorkbook(wb, ` ${firmName.replace(/\W+/g, "-")}-customers-${stamp}.xlsx`.trim());
 }
