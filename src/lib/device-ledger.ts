@@ -136,15 +136,18 @@ function checkFirm(ledger: DeviceLedger, firmId?: string) {
 }
 
 /** Assign old records only to the firm the owner explicitly chooses. */
-export async function setupFirms(names: string[], existingIndex: number): Promise<{ ok: true }> {
+export async function setupFirms(names: string[], existingIndex: number): Promise<{ ok: true; firmId: string }> {
   const input = z.array(z.string().trim().min(1).max(200)).length(3).parse(names);
   if (new Set(input.map((n) => n.toLowerCase())).size !== 3) throw new Error("Use three different firm names");
   if (!Number.isInteger(existingIndex) || existingIndex < 0 || existingIndex > 2) throw new Error("Choose the firm for existing records");
-  return change((ledger) => {
+  let firmId = "";
+  await change((ledger) => {
     if (ledger.firms.length) throw new Error("Firms are already set up");
     ledger.firms = input.map((name) => ({ id: crypto.randomUUID(), name }));
     const target = ledger.firms[existingIndex];
     if (!target) throw new Error("Choose the firm for existing records");
+    firmId = target.id;
     ledger.customers = ledger.customers.map((c) => ({ ...c, firm_id: target.id }));
   });
+  return { ok: true, firmId };
 }

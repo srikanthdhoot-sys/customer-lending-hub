@@ -1,7 +1,7 @@
 import { webcrypto } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { addCustomer, backupBlob, convertLegacyLedger, getLedger, LEGACY_PASSWORD_REQUIRED, restoreBackup } from "@/lib/device-ledger";
-import { emptyLedger } from "@/lib/device-schema";
+import { addCustomer, addLoan, addRepayment, backupBlob, convertLegacyLedger, getLedger, LEGACY_PASSWORD_REQUIRED, restoreBackup, setupFirms } from "@/lib/device-ledger";
+import { emptyLedger, ledgerForFirm } from "@/lib/device-schema";
 
 let stored: unknown;
 let writes: number;
@@ -57,5 +57,55 @@ describe("Device ledger without login", () => {
     const value = JSON.stringify(stored); stored = undefined;
     await restoreBackup({ size: value.length, text: async () => value } as File);
     expect((await getLedger()).customers[0]?.name).toBe("Backup customer");
+  });
+  it("assigns existing records only to the firm chosen during setup", async () => {
+    await addCustomer({ data: { name: "Existing customer", phone: "", address: "" } });
+    await setupFirms(["RF", "RFC", "ALF"], 1);
+    const ledger = await getLedger();
+    expect(ledger.firms.map((f) => f.name)).toEqual(["RF", "RFC", "ALF"]);
+    expect(ledger.customers[0]?.firm_id).toBe(ledger.firms[1]?.id);
+  });
+  it("keeps each firm's customers, loans and repayments separate", async () => {
+    await setupFirms(["RF", "RFC", "ALF"], 0);
+    const firms = (await getLedger()).firms;
+    const rf = firms[0]; const rfc = firms[1];
+    if (!rf || !rfc) throw new Error("Missing test firms");
+    await addCustomer({ firm_id: rf.id, data: { name: "RF customer", phone: "111", address: "" } });
+    await addCustomer({ firm_id: rfc.id, data: { name: "RFC customer", phone: "222", address: "" } });
+    const customers = (await getLedger()).customers;
+    const rfCustomer = customers.find((c) => c.name === "RF customer");
+    if (!rfCustomer) throw new Error("Missing RF customer");
+    await addLoan({ firm_id: rf.id, data: { customer_id: rfCustomer.id, principal: 10000, annual_rate: 12, months: 10, start_date: "2026-01-01" } });
+    const loan = (await getLedger()).loans[0];
+    if (!loan) throw new Error("Missing test loan");
+    await addRepayment({ firm_id: rf.id, data: { loan_id: loan.id, amount: 1000, paid_on: "2026-02-01", note: "RF payment" } });
+    await expect(addLoan({ firm_id: rfc.id, data: { customer_id: rfCustomer.id, principal: 5000, annual_rate: 12, months: 5, start_date: "2026-01-01" } })).rejects.toThrow("Customer not found");
+    await expect(addRepayment({ firm_id: rfc.id, data: { loan_id: loan.id, amount: 500, paid_on: "2026-02-01", note: "Wrong firm" } })).rejects.toThrow("Loan not found");
+    const ledger = await getLedger();
+    const rfBook = ledgerForFirm(ledger, rf.id); const rfcBook = ledgerForFirm(ledger, rfc.id);
+    expect(rfBook.customers.map((c) => c.name)).toEqual(["RF customer"]);
+    expect(rfBook.loans).toHaveLength(1); expect(rfBook.repayments).toHaveLength(1);
+    expect(rfcBook.customers.map((c) => c.name)).toEqual(["RFC customer"]);
+    expect(rfcBook.loans).toEqual([]); expect(rfcBook.repayments).toEqual([]);
+  });
+  it("round-trips all firms in a backup without mixing their books", async () => {
+    await setupFirms(["RF", "RFC", "ALF"], 0);
+    const rf = (await getLedger()).firms[0];
+    if (!rf) throw new Error("Missing RF");
+    await addCustomer({ firm_id: rf.id, data: { name: "Backed up RF customer", phone: "", address: "" } });
+    const value = JSON.stringify(stored); stored = undefined;
+    await restoreBackup({ size: value.length, text: async () => value } as File);
+    const ledger = await getLedger();
+    expect(ledger.firms.map((f) => f.name)).toEqual(["RF", "RFC", "ALF"]);
+    expect(ledgerForFirm(ledger, rf.id).customers[0]?.name).toBe("Backed up RF customer");
+    expect(ledger.customers).toHaveLength(1);
+  });
+  it("never auto-assigns an old firm-free backup to an existing firm", async () => {
+    await setupFirms(["RF", "RFC", "ALF"], 0);
+    const original = stored;
+    const old = { ...emptyLedger(), customers: [{ id: "00000000-0000-4000-8000-000000000002", name: "Unassigned customer", phone: null, address: null, created_at: "2026-12-15" }] };
+    const value = JSON.stringify({ format: "rf-device-ledger", version: 2, ledger: old });
+    await expect(restoreBackup({ size: value.length, text: async () => value } as File)).rejects.toThrow("cannot be assigned automatically");
+    expect(stored).toBe(original);
   });
 });

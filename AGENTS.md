@@ -31,5 +31,6 @@ use the editor.
 
 - Loan math (EMI, balance, overdue) lives in src/lib/emi.ts with tests in src/test/emi.test.ts — single source for all screens.
 - Active ledger reads/writes use browser-only IndexedDB in src/lib/device-ledger.ts without login; validate versioned records and serialize writes with navigator.locks to preserve data.
+- Scope every firm view, write and Excel export through ledgerForFirm and a validated firm_id; setup assigns existing records only to the owner's explicit firm choice, and backups include all firms so no book is lost.
 - Legacy encrypted device ledgers require a one-time password conversion before writing version 2; never overwrite encrypted records on failure. Old Cloud server functions remain password-gated and RLS stays on; removing device login must not expose Cloud data.
 - Conversion releases busy state in finally, and ledger error recovery resets Query errors and invalidates Router loaders so temporary failures remain retryable.

@@ -1,8 +1,9 @@
 import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { addCustomer, addLoan, addRepayment, getLedger, convertLegacyLedger, LEGACY_PASSWORD_REQUIRED, backupBlob, restoreBackup } from "@/lib/device-ledger";
+import { addCustomer, addLoan, addRepayment, getLedger, convertLegacyLedger, LEGACY_PASSWORD_REQUIRED, backupBlob, restoreBackup, setupFirms } from "@/lib/device-ledger";
 import { downloadBackup } from "@/lib/device-backup";
+import { ledgerForFirm } from "@/lib/device-schema";
 import { inr, loanSummary } from "@/lib/emi";
 import {
   matchesQuery,
@@ -87,6 +88,77 @@ function LedgerError({ reset, error }: ErrorComponentProps) {
   );
 }
 
+function FirmSetup({ customerCount, onDone }: { customerCount: number; onDone: (firmId?: string) => Promise<void> }) {
+  const [busy, setBusy] = useState<"" | "setup" | "restore">("");
+  const [error, setError] = useState("");
+  const [existing, setExisting] = useState<number | null>(customerCount ? null : 0);
+  const names = ["RF", "RFC", "ALF"];
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="bg-primary text-primary-foreground">
+        <div className="mx-auto max-w-3xl px-4 py-5">
+          <h1 className="font-display text-2xl">Rameshwari Financiers</h1>
+          <p className="text-sm opacity-75">Device-only loan ledger</p>
+        </div>
+      </header>
+      <main className="mx-auto max-w-xl px-4 py-10">
+        <section className="rounded-xl border bg-card p-6">
+          <h2 className="font-display text-2xl">Set up your three firms</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Each firm will have its own customers, loans, repayments, totals and Excel exports.</p>
+          <form className="mt-6 grid gap-4" onSubmit={async (e) => {
+            e.preventDefault();
+            if (existing === null) return;
+            const f = new FormData(e.currentTarget);
+            setBusy("setup"); setError("");
+            try {
+              const result = await setupFirms(names.map((_, i) => String(f.get(`firm-${i}`) ?? "")), existing);
+              await onDone(result.firmId);
+            } catch (err) { setError(err instanceof Error ? err.message : "Could not set up firms. Please try again."); }
+            finally { setBusy(""); }
+          }}>
+            {names.map((name, i) => (
+              <label key={name} className="text-sm">Firm {i + 1}<input className={field} name={`firm-${i}`} defaultValue={name} maxLength={200} required /></label>
+            ))}
+            {customerCount > 0 && (
+              <fieldset className="rounded-lg border p-4">
+                <legend className="px-1 text-sm font-medium">Which firm owns your existing customers?</legend>
+                <p className="mb-3 text-xs text-muted-foreground">Their loans and repayments will move with them. Nothing is assigned until you choose.</p>
+                <div className="flex flex-wrap gap-4">
+                  {names.map((name, i) => <label key={name} className="flex items-center gap-2 text-sm"><input type="radio" name="existing-firm" value={i} checked={existing === i} onChange={() => setExisting(i)} required />{name}</label>)}
+                </div>
+              </fieldset>
+            )}
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+            <button disabled={busy !== "" || existing === null} className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">{busy === "setup" ? "Setting up…" : "Set up firms"}</button>
+          </form>
+          <div className="mt-6 border-t pt-5">
+            <h3 className="font-display text-lg">Already have a backup?</h3>
+            <p className="mt-1 text-xs text-muted-foreground">Restore it here before setting up firms. A backup that already contains RF, RFC and ALF will reopen those records directly.</p>
+            <form className="mt-3 grid gap-3" onSubmit={async (e) => {
+              e.preventDefault();
+              const f = new FormData(e.currentTarget); const file = f.get("setup-backup");
+              if (!(file instanceof File)) return;
+              setBusy("restore"); setError("");
+              try {
+                await restoreBackup(file, String(f.get("setup-backup-password") ?? ""));
+                const restored = await getLedger();
+                setExisting(!restored.firms.length && restored.customers.length ? null : 0);
+                await onDone(restored.firms[0]?.id);
+              } catch (err) { setError(err instanceof Error ? err.message : "Could not restore backup"); }
+              finally { setBusy(""); }
+            }}>
+              <label className="text-sm">Backup file<input className={field} type="file" name="setup-backup" accept=".json,application/json" required /></label>
+              <label className="text-sm">Previous backup password (only for old encrypted backups)<input className={field} type="password" name="setup-backup-password" autoComplete="off" /></label>
+              <button disabled={busy !== ""} className="w-fit rounded-lg border px-4 py-2 text-sm disabled:opacity-50">{busy === "restore" ? "Restoring…" : "Restore backup"}</button>
+            </form>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}
+
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const qc = useQueryClient();
@@ -105,6 +177,7 @@ function Dashboard() {
   const [loanFor, setLoanFor] = useState("");
   const [sort, setSort] = useState<SortField>("name");
   const [dir, setDir] = useState<SortDir>("asc");
+  const [selectedFirm, setSelectedFirm] = useState("");
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
@@ -117,14 +190,19 @@ function Dashboard() {
     },
   });
 
-  const custName = (id: string) => data.customers.find((c) => c.id === id)?.name ?? "—";
-  const byId = new Map(data.customers.map((c) => [c.id, c]));
-  const status = statusesByCustomer(data.customers, data.loans, data.repayments);
+  if (!data.firms.length) return <FirmSetup customerCount={data.customers.length} onDone={async (firmId) => { if (firmId) setSelectedFirm(firmId); await refresh(); }} />;
+  const firm = data.firms.find((f) => f.id === selectedFirm) ?? data.firms[0];
+  if (!firm) return null;
+  const firmData = ledgerForFirm(data, firm.id);
+
+  const custName = (id: string) => firmData.customers.find((c) => c.id === id)?.name ?? "—";
+  const byId = new Map(firmData.customers.map((c) => [c.id, c]));
+  const status = statusesByCustomer(firmData.customers, firmData.loans, firmData.repayments);
   const counts = statusCounts(status);
   const q = search;
 
-  const all = data.loans.map((loan) => {
-    const paid = data.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
+  const all = firmData.loans.map((loan) => {
+    const paid = firmData.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
     return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
   });
 
@@ -140,7 +218,7 @@ function Dashboard() {
   );
 
   const loanFree = sortRows(
-    data.customers
+    firmData.customers
       .filter((c) => status.get(c.id) === "No loan" && matchesQuery(c, q))
       .map((c) => ({ ...c, balance: 0, overdue: 0 })),
     sort,
@@ -160,17 +238,20 @@ function Dashboard() {
   return (
     <div className="min-h-screen bg-background">
       <header className="bg-primary text-primary-foreground">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-5">
+        <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4 py-5">
           <div className="min-w-0">
             <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
-            <p className="text-sm opacity-75">Device-only loan ledger</p>
+            <p className="text-sm opacity-75">{firm.name} · Device-only loan ledger</p>
           </div>
+          <select aria-label="Firm" value={firm.id} onChange={(e) => { setSelectedFirm(e.target.value); setPanel(""); setPayFor(null); setLoanFor(""); }} className="rounded-lg border border-primary-foreground/40 bg-primary px-3 py-2 text-sm text-primary-foreground">
+            {data.firms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          </select>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-8">
         <section className="mb-6 rounded-xl border bg-card p-4">
-          <p className="text-sm">Saved only in this browser on this device, with no login. Anyone using this browser profile can view and change records. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger.</p>
+          <p className="text-sm">Saved only in this browser on this device, with no login. Anyone using this browser profile can view and change records. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger. Backups include all three firms.</p>
           <p className="mt-2 text-xs text-muted-foreground">Previous Cloud records are not automatically included. They have not been deleted. Preview and published addresses each have separate device storage.</p>
           <div className="mt-3 flex flex-wrap gap-3">
             {backup ? <button onClick={() => downloadBackup(backup)} className="rounded-lg border px-3 py-2 text-sm">Download backup</button> : <button disabled={backupBusy} onClick={async () => { setBackupBusy(true); setBackupError(""); try { setBackup(await backupBlob()); } catch { setBackupError("Could not prepare backup. Please try again."); } finally { setBackupBusy(false); } }} className="rounded-lg border px-3 py-2 text-sm">{backupBusy ? "Preparing…" : "Prepare backup"}</button>}
@@ -201,10 +282,11 @@ function Dashboard() {
           ))}
         </section>
 
-        <div className="mt-8 flex flex-wrap gap-2">
+        <h2 className="mt-8 font-display text-xl">{firm.name} customers and loans</h2>
+        <div className="mt-4 flex flex-wrap gap-2">
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
-          <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!data.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
-          <button onClick={() => void exportAllCustomers(data.customers, data.loans, data.repayments)} disabled={!data.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export all (Excel)</button>
+          <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!firmData.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
+          <button onClick={() => void exportAllCustomers(firmData.customers, firmData.loans, firmData.repayments, firm.name)} disabled={!firmData.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export {firm.name} (Excel)</button>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-lg border border-input bg-card px-3 py-2 text-sm" />
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -248,7 +330,7 @@ function Dashboard() {
         </div>
 
         {panel === "customer" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => saveCustomer({ data: { name: g("name"), phone: g("phone"), address: g("address") } })); }}>
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => saveCustomer({ firm_id: firm.id, data: { name: g("name"), phone: g("phone"), address: g("address") } })); }}>
             <label className="text-sm">Name<input name="name" required className={field} /></label>
             <label className="text-sm">Phone<input name="phone" className={field} /></label>
             <label className="text-sm">Address<input name="address" className={field} /></label>
@@ -257,8 +339,8 @@ function Dashboard() {
         )}
 
         {panel === "loan" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => saveLoan({ data: { customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") } })); }}>
-            <label className="text-sm">Customer<select name="customer" required defaultValue={loanFor || undefined} className={field}>{data.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => saveLoan({ firm_id: firm.id, data: { customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") } })); }}>
+            <label className="text-sm">Customer<select name="customer" required defaultValue={loanFor || undefined} className={field}>{firmData.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <label className="text-sm">Amount (₹)<input name="principal" type="number" min="1" required className={field} /></label>
             <label className="text-sm">Interest % / year<input name="rate" type="number" step="0.01" min="0" defaultValue="12" required className={field} /></label>
             <label className="text-sm">Months<input name="months" type="number" min="1" defaultValue="12" required className={field} /></label>
@@ -308,12 +390,12 @@ function Dashboard() {
                     <td className="px-4 py-3">{s.balance <= 0 ? <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span> : inr(s.balance)}</td>
                     <td className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>{inr(s.overdue)}</td>
                     <td className="px-4 py-3 text-right"><button onClick={() => setPayFor(payFor === loan.id ? null : loan.id)} className="rounded-lg border px-3 py-1 text-xs">Record payment</button>
-                      <button onClick={() => void exportStatement(custName(loan.customer_id), { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, data.repayments.filter((p) => p.loan_id === loan.id).map((p) => ({ amount: Number(p.amount), paid_on: p.paid_on, note: p.note })))} className="ml-2 rounded-lg border px-3 py-1 text-xs">Excel</button></td>
+                      <button onClick={() => void exportStatement(custName(loan.customer_id), { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, firmData.repayments.filter((p) => p.loan_id === loan.id).map((p) => ({ amount: Number(p.amount), paid_on: p.paid_on, note: p.note })), firm.name)} className="ml-2 rounded-lg border px-3 py-1 text-xs">Excel</button></td>
                   </tr>
                   {payFor === loan.id && (
                     <tr className="bg-muted/50">
                       <td colSpan={8} className="px-4 py-3">
-                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => savePayment({ data: { loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") } })); }}>
+                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => savePayment({ firm_id: firm.id, data: { loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") } })); }}>
                           <label className="text-sm">Amount (₹)<input name="amount" type="number" min="1" required defaultValue={Math.round(s.emi)} className={field} /></label>
                           <label className="text-sm">Date<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
                           <label className="text-sm">Note<input name="note" className={field} /></label>
