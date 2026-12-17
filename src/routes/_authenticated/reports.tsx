@@ -1,0 +1,64 @@
+import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
+import { queryOptions, useSuspenseQuery, useQueryErrorResetBoundary } from "@tanstack/react-query";
+import { useState } from "react";
+import { z } from "zod";
+import { getLedger } from "@/lib/device-ledger";
+import { localDate, prepareReports, type Reports } from "@/lib/reports";
+import { downloadReport, reportExcel } from "@/lib/report-excel";
+import { inr } from "@/lib/emi";
+
+const dataQuery = queryOptions({ queryKey: ["ledger"], queryFn: () => getLedger() });
+export const Route = createFileRoute("/_authenticated/reports")({
+  validateSearch: z.object({ firm: z.string().optional(), from: z.string().optional(), to: z.string().optional() }),
+  head: () => ({ meta: [
+    { title: "Ledger and reports — Rameshwari Financiers" },
+    { name: "description", content: "Firm-wise lending, collections and overdue reports saved on your device." },
+    { property: "og:title", content: "Ledger and reports — Rameshwari Financiers" },
+    { property: "og:description", content: "Firm-wise lending, collections and overdue reports saved on your device." },
+    { property: "og:type", content: "website" }, { name: "twitter:card", content: "summary" },
+  ] }),
+  loader: ({ context }) => context.queryClient.ensureQueryData(dataQuery),
+  component: ReportsPage,
+  errorComponent: ({ reset }) => {
+    const router = useRouter(); const boundary = useQueryErrorResetBoundary();
+    return <div className="p-8"><p role="alert">Your device records couldn’t load. Nothing has changed.</p><button className="mt-4 underline" onClick={async () => { boundary.reset(); await router.invalidate(); reset(); }}>Try again</button><Link to="/dashboard" className="ml-4 underline">Back to customers</Link></div>;
+  },
+  notFoundComponent: () => <p className="p-8">Report not found.</p>,
+});
+
+const control = "rounded-lg border border-input bg-card px-3 py-2 text-sm";
+function ExcelButton({ report }: { report: Reports }) {
+  const [blob, setBlob] = useState<Blob | null>(null); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  return <div>{blob ? <button className={control} onClick={() => downloadReport(blob, report)}>Download reports (Excel)</button> : <button className={control} disabled={busy} onClick={async () => { setBusy(true); setError(""); try { setBlob(await reportExcel(report)); } catch { setError("Could not prepare Excel. Please try again."); } finally { setBusy(false); } }}>{busy ? "Preparing Excel…" : "Prepare reports (Excel)"}</button>}{error && <p role="alert" className="mt-2 text-sm text-destructive">{error}</p>}</div>;
+}
+function ReportTable({ title, headers, rows, empty }: { title: string; headers: string[]; rows: (string | number)[][]; empty: string }) {
+  return <section className="mt-6 min-w-0 rounded-xl border bg-card"><h2 className="px-4 py-4 font-display text-xl">{title}</h2><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead className="bg-muted text-xs uppercase text-muted-foreground"><tr>{headers.map((h) => <th key={h} className="whitespace-nowrap px-4 py-3">{h}</th>)}</tr></thead><tbody>{rows.length ? rows.map((r, i) => <tr key={i} className="border-t">{r.map((v, j) => <td key={j} className="px-4 py-3">{v}</td>)}</tr>) : <tr><td colSpan={headers.length} className="px-4 py-8 text-muted-foreground">{empty}</td></tr>}</tbody></table></div></section>;
+}
+function ReportsPage() {
+  const { data } = useSuspenseQuery(dataQuery); const search = Route.useSearch(); const navigate = Route.useNavigate();
+  const firm = data.firms.find((f) => f.id === search.firm) ?? data.firms[0];
+  const today = localDate(); const from = search.from ?? `${today.slice(0, 7)}-01`; const to = search.to ?? today;
+  if (!firm) return <main className="p-8"><h1 className="font-display text-2xl">Set up your firms first</h1><Link to="/dashboard" className="mt-4 block underline">Back to customers</Link></main>;
+  let report: Reports | undefined; let error = "";
+  try { report = prepareReports(data, firm.id, from, to); } catch (e) { error = e instanceof Error ? e.message : "Could not prepare reports."; }
+  return <div className="min-h-screen bg-background">
+    <header className="bg-primary text-primary-foreground"><div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-5"><div className="min-w-0"><h1 className="font-display text-2xl">Ledger and reports</h1><p className="text-sm opacity-75">{firm.name} · Device-only records</p></div><Link to="/dashboard" className="text-sm underline">Customers</Link></div></header>
+    <main className="mx-auto max-w-6xl px-4 py-8">
+      <form key={`${firm.id}:${from}:${to}`} className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4" onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); void navigate({ search: { firm: String(f.get("firm")), from: String(f.get("from")), to: String(f.get("to")) } }); }}>
+        <label className="grid gap-1 text-sm">Firm<select name="firm" defaultValue={firm.id} className={control} onChange={(e) => void navigate({ search: { ...search, firm: e.target.value } })}>{data.firms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+        <label className="grid min-w-0 gap-1 text-sm">From<input name="from" aria-label="From" type="date" defaultValue={from} required className={control} /></label>
+        <label className="grid min-w-0 gap-1 text-sm">Through<input name="to" aria-label="Through" type="date" defaultValue={to} required className={control} /></label>
+        <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Apply dates</button>
+      </form>
+      {error && <p role="alert" className="mt-4 text-destructive">{error}</p>}
+      {report && <>
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-muted-foreground">{firm.name} · Activity {from} to {to}. Balances and overdue as of {to}.</p><ExcelButton key={`${firm.id}:${from}:${to}:${data.loans.length}:${data.repayments.length}`} report={report} /></div>
+        <section className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">{[["Lent in period", report.totals.lent], ["Collected in period", report.totals.collected], ["Outstanding as of end", report.totals.balance], ["Overdue as of end", report.totals.overdue]].map(([label, value]) => <div key={label} className="rounded-xl border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-2 font-display text-2xl">{inr(Number(value))}</p></div>)}</section>
+        <ReportTable title="Lending and payment ledger" headers={["Date", "Customer", "Type", "Lent", "Collected", "Note", "Loan reference"]} rows={report.entries.map((e) => [e.date, e.customer, e.type, inr(e.lent), inr(e.collected), e.note || "—", e.loanId])} empty="No lending or payments in this period." />
+        <ReportTable title="Monthly activity" headers={["Month", "Loans issued", "Payments received", "Lent", "Collected"]} rows={report.monthly.map((m) => [m.month, m.loans, m.payments, inr(m.lent), inr(m.collected)])} empty="No activity in this period. Only months with activity are listed." />
+        <ReportTable title="Overdue follow-up" headers={["Customer", "Phone", "Loan start", "Monthly EMI", "Paid to date", "Outstanding", "Overdue", "Loan reference"]} rows={report.overdue.map((r) => [r.customer, r.phone || "—", r.start, inr(r.emi), inr(r.paid), inr(r.balance), inr(r.overdue), r.loanId])} empty="No overdue loans as of the end date." />
+      </>}
+      <aside className="mt-6 rounded-xl border bg-muted p-5"><h2 className="font-display text-xl">Good ledger habits</h2><ul className="mt-3 list-disc space-y-2 pl-5 text-sm"><li>Save a full backup after changes and keep it somewhere private. Excel reports cannot restore your ledger.</li><li>Record every payment with its actual date and a receipt reference in the note.</li><li>Review overdue customers regularly, starting with the largest overdue amounts.</li><li>Collections are not profit. These reports do not include expenses, opening cash or a principal/interest split.</li></ul><p className="mt-3 text-xs text-muted-foreground">Balances use your flat simple-interest loan terms and payments dated on or before the end date. Each firm stays separate.</p></aside>
+    </main>
+  </div>;
+}

@@ -1,4 +1,4 @@
-import { createFileRoute, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
+import { createFileRoute, Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
 import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { addCustomer, addLoan, addRepayment, getLedger, convertLegacyLedger, LEGACY_PASSWORD_REQUIRED, backupBlob, restoreBackup, setupFirms } from "@/lib/device-ledger";
@@ -287,6 +287,7 @@ function Dashboard() {
           <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
           <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!firmData.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
           <button onClick={() => void exportAllCustomers(firmData.customers, firmData.loans, firmData.repayments, firm.name)} disabled={!firmData.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export {firm.name} (Excel)</button>
+          <Link to="/reports" search={{ firm: firm.id }} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium">Ledger and reports</Link>
           <div className="ml-auto flex flex-wrap items-center gap-2">
             <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-lg border border-input bg-card px-3 py-2 text-sm" />
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
