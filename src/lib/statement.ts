@@ -3,7 +3,18 @@ import { loanSummary, splitPrincipalInterest } from "./emi";
 type Loan = { principal: number; annual_rate: number; months: number; start_date: string };
 type Pay = { amount: number; paid_on: string; note: string | null };
 
-type Cust = { id: string; name: string; phone: string | null; address: string | null };
+type Cust = {
+  id: string;
+  name: string;
+  phone: string | null;
+  address: string | null;
+  page_ref?: string | null | undefined;
+  alt_phone?: string | null | undefined;
+  id_proof?: string | null | undefined;
+  guarantor_name?: string | null | undefined;
+  guarantor_phone?: string | null | undefined;
+  notes?: string | null | undefined;
+};
 type Ln = {
   id: string;
   customer_id: string;
@@ -129,8 +140,14 @@ export async function exportAllCustomers(
   const ws = wb.addWorksheet("Customers");
   ws.columns = [
     { header: "Customer", key: "name", width: 26 },
+    { header: "Page ref", key: "page_ref", width: 14 },
     { header: "Phone", key: "phone", width: 16 },
-    { header: "Address", key: "address", width: 30 },
+    { header: "Alt phone", key: "alt_phone", width: 16 },
+    { header: "Address", key: "address", width: 28 },
+    { header: "ID proof", key: "id_proof", width: 18 },
+    { header: "Guarantor", key: "guarantor_name", width: 20 },
+    { header: "Guarantor phone", key: "guarantor_phone", width: 16 },
+    { header: "Notes", key: "notes", width: 28 },
     { header: "Loans", key: "loans", width: 8 },
     { header: "Total lent", key: "lent", width: 15 },
     { header: "Total paid", key: "paid", width: 15 },
@@ -153,8 +170,14 @@ export async function exportAllCustomers(
     total.overdue += overdue;
     const r = ws.addRow({
       name: c.name,
+      page_ref: c.page_ref ?? "",
       phone: c.phone ?? "",
+      alt_phone: c.alt_phone ?? "",
       address: c.address ?? "",
+      id_proof: c.id_proof ?? "",
+      guarantor_name: c.guarantor_name ?? "",
+      guarantor_phone: c.guarantor_phone ?? "",
+      notes: c.notes ?? "",
       loans: mine.length,
       lent,
       paid,
@@ -162,8 +185,8 @@ export async function exportAllCustomers(
       overdue,
       status: customerStatus(mine.map((l) => l.status)),
     });
-    for (const col of [5, 6, 7, 8]) r.getCell(col).numFmt = money;
-    r.getCell(9).font = { bold: true };
+    for (const col of [11, 12, 13, 14]) r.getCell(col).numFmt = money;
+    r.getCell(15).font = { bold: true };
   }
   const sum = ws.addRow({
     name: "Total",
@@ -174,7 +197,7 @@ export async function exportAllCustomers(
     overdue: total.overdue,
   });
   sum.font = { bold: true };
-  for (const col of [5, 6, 7, 8]) sum.getCell(col).numFmt = money;
+  for (const col of [11, 12, 13, 14]) sum.getCell(col).numFmt = money;
 
   const ls = wb.addWorksheet("Loans");
   ls.columns = [

@@ -318,4 +318,69 @@ describe("Device ledger without login", () => {
     expect(after.loans).toHaveLength(0);
     expect(after.repayments).toHaveLength(0);
   });
+  it("stores page_ref and extra customer details and records backdated loan EMIs paid", async () => {
+    await setupFirms(["RF", "RFC", "ALF"], 0);
+    const rf = (await getLedger()).firms[0]!;
+    await addCustomer({
+      firm_id: rf.id,
+      data: {
+        name: "Suresh Kumar",
+        phone: "9876543210",
+        address: "MG Road",
+        page_ref: "Book 2, p. 45",
+        alt_phone: "9876500000",
+        id_proof: "Aadhaar XXXX-4321",
+        guarantor_name: "Mahesh",
+        guarantor_phone: "9999911111",
+        notes: "Shop owner",
+      },
+    });
+    const cust = (await getLedger()).customers[0]!;
+    expect(cust).toMatchObject({
+      page_ref: "Book 2, p. 45",
+      alt_phone: "9876500000",
+      id_proof: "Aadhaar XXXX-4321",
+      guarantor_name: "Mahesh",
+      guarantor_phone: "9999911111",
+      notes: "Shop owner",
+    });
+
+    const result = await addLoan({
+      firm_id: rf.id,
+      data: {
+        customer_id: cust.id,
+        principal: 12000,
+        annual_rate: 0,
+        months: 12,
+        start_date: "2026-06-15",
+      },
+      emis_paid: 4,
+    });
+    expect(result.repaymentsAdded).toBe(4);
+    const ledger = await getLedger();
+    const payments = ledger.repayments.filter((p) => p.loan_id === result.loanId);
+    expect(payments).toHaveLength(4);
+    expect(payments.map((p) => p.paid_on)).toEqual([
+      "2026-07-15",
+      "2026-08-15",
+      "2026-09-15",
+      "2026-10-15",
+    ]);
+    expect(payments.every((p) => p.amount === 1000)).toBe(true);
+    expect(payments[0]?.note).toBe("Backdated EMI 1/12");
+
+    await expect(
+      addLoan({
+        firm_id: rf.id,
+        data: {
+          customer_id: cust.id,
+          principal: 5000,
+          annual_rate: 0,
+          months: 5,
+          start_date: "2026-06-15",
+        },
+        emis_paid: 6,
+      }),
+    ).rejects.toThrow("cannot exceed total months");
+  });
 });

@@ -108,19 +108,37 @@ export function sortRows<T extends Sortable>(
   });
 }
 
-type Searchable = { name: string; phone?: string | null };
+type Searchable = {
+  name: string;
+  phone?: string | null | undefined;
+  alt_phone?: string | null | undefined;
+  page_ref?: string | null | undefined;
+  address?: string | null | undefined;
+  id_proof?: string | null | undefined;
+  guarantor_name?: string | null | undefined;
+  guarantor_phone?: string | null | undefined;
+};
 
 const digits = (s: string) => s.replace(/\D/g, "");
 
 /**
- * Does this customer match the search box? Matches a name fragment (any case)
- * or a phone fragment typed with or without spaces, dashes or a +91 prefix.
- * An empty search matches everyone.
+ * Does this customer match the search box? Matches a name, page ref, address,
+ * guarantor, or ID fragment (any case) or a phone fragment typed with or without
+ * spaces, dashes or a +91 prefix. An empty search matches everyone.
  */
 export function matchesQuery(c: Searchable, q: string): boolean {
   const needle = q.trim().toLowerCase();
   if (!needle) return true;
-  if (c.name.toLowerCase().includes(needle)) return true;
+  if (
+    [c.name, c.page_ref, c.address, c.guarantor_name, c.id_proof].some((v) =>
+      (v ?? "").toLowerCase().includes(needle),
+    )
+  ) {
+    return true;
+  }
   const numbers = digits(needle);
-  return numbers.length > 0 && digits(c.phone ?? "").includes(numbers);
+  return (
+    numbers.length > 0 &&
+    [c.phone, c.alt_phone, c.guarantor_phone].some((v) => digits(v ?? "").includes(numbers))
+  );
 }

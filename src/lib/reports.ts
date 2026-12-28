@@ -32,6 +32,7 @@ export function prepareReports(data: DeviceLedger, firmId: string, from: string,
     .filter((r) => r.summary.overdue > 0)
     .map(({ loan, summary }) => ({
       customer: customers.get(loan.customer_id)?.name ?? "—",
+      pageRef: customers.get(loan.customer_id)?.page_ref ?? "",
       phone: customers.get(loan.customer_id)?.phone ?? "",
       loanId: loan.id,
       start: loan.start_date,

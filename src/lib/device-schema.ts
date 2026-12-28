@@ -3,11 +3,35 @@ import { z } from "zod";
 const id = z.string().uuid();
 const date = z.iso.date();
 const contact = z.string().trim().max(300).nullable();
+const optStr = (max: number) => z.string().trim().max(max).optional();
+const optNullable = (max: number) => z.string().trim().max(max).nullable().optional();
+
 export const customerInput = z.object({
   name: z.string().trim().min(1).max(200),
   phone: z.string().trim().max(300),
   address: z.string().trim().max(300),
+  page_ref: optStr(100),
+  alt_phone: optStr(100),
+  id_proof: optStr(200),
+  guarantor_name: optStr(200),
+  guarantor_phone: optStr(100),
+  notes: optStr(500),
 });
+
+export function normalizeCustomerFields(input: z.output<typeof customerInput>) {
+  return {
+    name: input.name,
+    phone: input.phone || null,
+    address: input.address || null,
+    page_ref: input.page_ref || null,
+    alt_phone: input.alt_phone || null,
+    id_proof: input.id_proof || null,
+    guarantor_name: input.guarantor_name || null,
+    guarantor_phone: input.guarantor_phone || null,
+    notes: input.notes || null,
+  };
+}
+
 export const loanInput = z.object({
   customer_id: id,
   principal: z.number().finite().positive(),
@@ -31,6 +55,12 @@ export const ledgerSchema = z.object({
       name: z.string().min(1).max(200),
       phone: contact,
       address: contact,
+      page_ref: optNullable(100),
+      alt_phone: optNullable(100),
+      id_proof: optNullable(200),
+      guarantor_name: optNullable(200),
+      guarantor_phone: optNullable(100),
+      notes: optNullable(500),
       created_at: z.string(),
     }),
   ),

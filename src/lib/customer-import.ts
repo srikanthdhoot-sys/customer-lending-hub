@@ -75,6 +75,52 @@ const PHONE_HEADERS = new Set([
   "telephone",
 ]);
 const ADDRESS_HEADERS = new Set(["address", "location", "city", "village", "town", "addr"]);
+const PAGE_REF_HEADERS = new Set([
+  "pageref",
+  "page",
+  "pageno",
+  "pagenumber",
+  "ledgerpage",
+  "ledgerref",
+  "bookpage",
+  "folio",
+  "foliono",
+]);
+const ALT_PHONE_HEADERS = new Set([
+  "altphone",
+  "alternatephone",
+  "secondaryphone",
+  "altmobile",
+  "alternatemobile",
+  "phone2",
+  "mobile2",
+]);
+const ID_PROOF_HEADERS = new Set([
+  "idproof",
+  "id",
+  "idref",
+  "kyc",
+  "aadhaar",
+  "aadhar",
+  "pan",
+  "document",
+]);
+const GUARANTOR_NAME_HEADERS = new Set([
+  "guarantorname",
+  "guarantor",
+  "reference",
+  "refname",
+  "referencename",
+  "surety",
+]);
+const GUARANTOR_PHONE_HEADERS = new Set([
+  "guarantorphone",
+  "guarantormobile",
+  "referencephone",
+  "refphone",
+  "suretyphone",
+]);
+const NOTES_HEADERS = new Set(["notes", "note", "remarks", "remark", "comment", "comments"]);
 const PRINCIPAL_HEADERS = new Set([
   "principal",
   "amount",
@@ -392,6 +438,12 @@ export function buildCustomerImportPreview(
   }
   const phoneIdx = normalized.findIndex((h) => PHONE_HEADERS.has(h));
   const addressIdx = normalized.findIndex((h) => ADDRESS_HEADERS.has(h));
+  const pageRefIdx = normalized.findIndex((h) => PAGE_REF_HEADERS.has(h));
+  const altPhoneIdx = normalized.findIndex((h) => ALT_PHONE_HEADERS.has(h));
+  const idProofIdx = normalized.findIndex((h) => ID_PROOF_HEADERS.has(h));
+  const guarantorNameIdx = normalized.findIndex((h) => GUARANTOR_NAME_HEADERS.has(h));
+  const guarantorPhoneIdx = normalized.findIndex((h) => GUARANTOR_PHONE_HEADERS.has(h));
+  const notesIdx = normalized.findIndex((h) => NOTES_HEADERS.has(h));
   const principalIdx = normalized.findIndex((h) => PRINCIPAL_HEADERS.has(h));
   const rateIdx = normalized.findIndex((h) => RATE_HEADERS.has(h));
   const monthsIdx = normalized.findIndex((h) => MONTHS_HEADERS.has(h));
@@ -432,10 +484,24 @@ export function buildCustomerImportPreview(
     const rawAddress = cell(addressIdx);
     const rowNumber = idx + 2;
 
+    const optCell = (col: number) => {
+      const v = cell(col);
+      return v ? v : undefined;
+    };
     const parsedCust = customerInput.safeParse({
       name: rawName,
       phone: rawPhone,
       address: rawAddress,
+      ...(optCell(pageRefIdx) !== undefined ? { page_ref: optCell(pageRefIdx) } : {}),
+      ...(optCell(altPhoneIdx) !== undefined ? { alt_phone: optCell(altPhoneIdx) } : {}),
+      ...(optCell(idProofIdx) !== undefined ? { id_proof: optCell(idProofIdx) } : {}),
+      ...(optCell(guarantorNameIdx) !== undefined
+        ? { guarantor_name: optCell(guarantorNameIdx) }
+        : {}),
+      ...(optCell(guarantorPhoneIdx) !== undefined
+        ? { guarantor_phone: optCell(guarantorPhoneIdx) }
+        : {}),
+      ...(optCell(notesIdx) !== undefined ? { notes: optCell(notesIdx) } : {}),
     });
     if (!parsedCust.success) {
       invalidCount++;
@@ -445,7 +511,7 @@ export function buildCustomerImportPreview(
         phone: rawPhone,
         address: rawAddress,
         status: "invalid",
-        reason: rawName ? "Phone or address is too long (max 300 chars)." : "Name is required.",
+        reason: rawName ? "One of the customer detail fields is too long." : "Name is required.",
       });
       return;
     }
@@ -542,10 +608,10 @@ export function buildCustomerImportPreview(
 
 export function downloadCustomerTemplate() {
   const csv = [
-    "Name,Phone,Address,Principal,Annual Rate,Months,Start Date,EMIs Paid",
-    '"Asha Sharma","9820011101","Pune",50000,12,10,2026-06-15,4',
-    '"Rajesh Patel","9820011102","Nashik",12000,0,12,2026-09-10,1',
-    '"Meera Joshi","9820011103","Nagpur",,,,,',
+    "Name,Page Ref,Phone,Alt Phone,Address,ID Proof,Guarantor Name,Guarantor Phone,Notes,Principal,Annual Rate,Months,Start Date,EMIs Paid",
+    '"Asha Sharma","P-12","9820011101","9820011199","Pune","Aadhaar XXXX-1122","Suresh Sharma","9820011188","Shop owner",50000,12,10,2026-06-15,4',
+    '"Rajesh Patel","P-13","9820011102","","Nashik","","","","",12000,0,12,2026-09-10,1',
+    '"Meera Joshi","P-14","9820011103","","Nagpur","","","","",,,,,',
   ].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);

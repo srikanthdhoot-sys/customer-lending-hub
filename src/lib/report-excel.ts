@@ -69,6 +69,7 @@ export async function reportExcel(report: Reports): Promise<Blob> {
       "Outstanding",
       "Overdue",
       "Loan reference",
+      "Page ref",
     ],
     report.overdue.map((r) => [
       r.customer,
@@ -79,6 +80,7 @@ export async function reportExcel(report: Reports): Promise<Blob> {
       r.balance,
       r.overdue,
       r.loanId,
+      r.pageRef,
     ]),
     [4, 5, 6, 7],
   );

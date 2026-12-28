@@ -94,7 +94,14 @@ export function CustomerCardList({
           <article key={loan.id} className="space-y-3 rounded-2xl border bg-card p-3.5 shadow-sm">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
-                <h3 className="truncate font-display text-base font-semibold">{customer.name}</h3>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h3 className="truncate font-display text-base font-semibold">{customer.name}</h3>
+                  {customer.page_ref && (
+                    <span className="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                      Ref: {customer.page_ref}
+                    </span>
+                  )}
+                </div>
                 <p className="text-[11px] text-muted-foreground">
                   {inr(Number(loan.principal))} · {Number(loan.annual_rate)}% · {loan.months} mo ·{" "}
                   <span className="whitespace-nowrap">from {loan.start_date}</span>
@@ -111,6 +118,23 @@ export function CustomerCardList({
                 {status}
               </span>
             </div>
+
+            {(customer.alt_phone ||
+              customer.guarantor_name ||
+              customer.id_proof ||
+              customer.notes) && (
+              <div className="space-y-0.5 rounded-lg bg-muted/30 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                {customer.alt_phone && <p className="truncate">Alt: {customer.alt_phone}</p>}
+                {customer.id_proof && <p className="truncate">ID: {customer.id_proof}</p>}
+                {customer.guarantor_name && (
+                  <p className="truncate">
+                    Guarantor: {customer.guarantor_name}
+                    {customer.guarantor_phone ? ` (${customer.guarantor_phone})` : ""}
+                  </p>
+                )}
+                {customer.notes && <p className="line-clamp-2">{customer.notes}</p>}
+              </div>
+            )}
 
             <div className="grid grid-cols-3 gap-2 rounded-xl bg-muted/50 px-3 py-2 text-xs tabular-nums">
               <div>
@@ -241,9 +265,17 @@ export function LoanFreeCustomerCards({
             className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-background px-3 py-2.5"
           >
             <div className="min-w-0 flex-1">
-              <p className="truncate font-medium">{c.name}</p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className="truncate font-medium">{c.name}</p>
+                {c.page_ref && (
+                  <span className="shrink-0 rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                    Ref: {c.page_ref}
+                  </span>
+                )}
+              </div>
               <p className="truncate text-xs text-muted-foreground">
-                {[c.phone, c.address].filter(Boolean).join(" · ") || "No contact details"}
+                {[c.phone, c.alt_phone, c.address, c.guarantor_name].filter(Boolean).join(" · ") ||
+                  "No contact details"}
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

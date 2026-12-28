@@ -152,6 +152,22 @@ describe("matchesQuery", () => {
     expect(matchesQuery(sonu, "")).toBe(true);
     expect(matchesQuery(sonu, "   ")).toBe(true);
   });
+  it("matches page ref, alternate phone, ID proof, and guarantor details", () => {
+    const detailed = {
+      name: "Asha",
+      phone: "9876543210",
+      alt_phone: "9123456789",
+      page_ref: "Book 2, p. 45",
+      id_proof: "PAN ABCDE1234F",
+      guarantor_name: "Mahesh Joshi",
+      guarantor_phone: "9988776655",
+    };
+    expect(matchesQuery(detailed, "p. 45")).toBe(true);
+    expect(matchesQuery(detailed, "912345")).toBe(true);
+    expect(matchesQuery(detailed, "abcde1234f")).toBe(true);
+    expect(matchesQuery(detailed, "mahesh")).toBe(true);
+    expect(matchesQuery(detailed, "998877")).toBe(true);
+  });
 });
 
 describe("sortRows", () => {

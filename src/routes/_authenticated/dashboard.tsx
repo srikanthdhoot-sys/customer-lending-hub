@@ -36,6 +36,7 @@ import {
   statusBadgeClass,
   type LoanCardRow,
 } from "@/components/customer-card-list";
+import { AddLoanPanel, CustomerFormFields, readCustomerForm } from "@/components/ledger-forms";
 import { callHref, whatsappReceiptUrl, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
@@ -450,7 +451,9 @@ function CustomerImportPanel({
           <p className="mt-1 text-xs text-muted-foreground">
             Upload a <strong>.csv</strong> or <strong>.xlsx</strong> file into{" "}
             <strong>{firmName}</strong>. Required: <strong>Name</strong>. Optional:{" "}
-            <strong>Phone</strong>, <strong>Address</strong>, and backdated loan columns{" "}
+            <strong>Page Ref</strong>, <strong>Phone</strong>, <strong>Alt Phone</strong>,{" "}
+            <strong>Address</strong>, <strong>ID Proof</strong>, <strong>Guarantor Name</strong>,{" "}
+            <strong>Guarantor Phone</strong>, <strong>Notes</strong>, and backdated loan columns{" "}
             <strong>Principal</strong>, <strong>Annual Rate</strong>, <strong>Months</strong>,{" "}
             <strong>Start Date</strong> (<code>YYYY-MM-DD</code> or <code>DD/MM/YYYY</code>), and{" "}
             <strong>EMIs Paid</strong>.
@@ -1153,7 +1156,7 @@ function Dashboard() {
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
               <input
-                placeholder="Search name or phone…"
+                placeholder="Search name, page ref, phone, guarantor…"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="w-full rounded-xl border border-input bg-card py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
@@ -1262,25 +1265,24 @@ function Dashboard() {
               run.mutate(() =>
                 saveCustomer({
                   firm_id: firm.id,
-                  data: { name: g("name"), phone: g("phone"), address: g("address") },
+                  data: readCustomerForm(g),
                 }),
               );
             }}
           >
-            <label className="text-sm">
-              Name
-              <input name="name" required className={field} />
-            </label>
-            <label className="text-sm">
-              Phone
-              <input name="phone" className={field} />
-            </label>
-            <label className="text-sm">
-              Address
-              <input name="address" className={field} />
-            </label>
+            <div className="md:col-span-3">
+              <h3 className="font-display text-lg">Add customer</h3>
+              <p className="text-xs text-muted-foreground">
+                Only Name is required. Add page ref, alternate phone, ID ref, guarantor, or notes as
+                needed.
+              </p>
+            </div>
+            <CustomerFormFields />
             <div className="flex gap-2 md:col-span-3">
-              <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
+              <button
+                disabled={run.isPending}
+                className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
+              >
                 Save customer
               </button>
               <button
@@ -1295,89 +1297,34 @@ function Dashboard() {
         )}
 
         {panel === "loan" && (
-          <form
-            className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5"
-            onSubmit={(e) => {
-              const g = form(e);
-              run.mutate(() =>
-                saveLoan({
+          <AddLoanPanel
+            key={`${firm.id}:${loanFor}`}
+            customers={firmData.customers}
+            defaultCustomerId={loanFor}
+            busy={run.isPending}
+            onCancel={() => setPanel("")}
+            onSubmit={(payload) => {
+              const customer = byId.get(payload.customer_id);
+              run.mutate(async () => {
+                const res = await saveLoan({
                   firm_id: firm.id,
                   data: {
-                    customer_id: g("customer"),
-                    principal: Number(g("principal")),
-                    annual_rate: Number(g("rate")),
-                    months: Number(g("months")),
-                    start_date: g("start"),
+                    customer_id: payload.customer_id,
+                    principal: payload.principal,
+                    annual_rate: payload.annual_rate,
+                    months: payload.months,
+                    start_date: payload.start_date,
                   },
-                }),
-              );
+                  emis_paid: payload.emis_paid,
+                });
+                if (res.repaymentsAdded > 0) {
+                  setImportNotice(
+                    `Saved loan for ${customer?.name ?? "customer"} with ${res.repaymentsAdded} backdated EMI payment${res.repaymentsAdded === 1 ? "" : "s"} recorded.`,
+                  );
+                }
+              });
             }}
-          >
-            <label className="text-sm">
-              Customer
-              <select
-                name="customer"
-                required
-                defaultValue={loanFor || undefined}
-                className={field}
-              >
-                {firmData.customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-sm">
-              Amount (₹)
-              <input name="principal" type="number" min="1" required className={field} />
-            </label>
-            <label className="text-sm">
-              Interest % / year
-              <input
-                name="rate"
-                type="number"
-                step="0.01"
-                min="0"
-                defaultValue="12"
-                required
-                className={field}
-              />
-            </label>
-            <label className="text-sm">
-              Months
-              <input
-                name="months"
-                type="number"
-                min="1"
-                defaultValue="12"
-                required
-                className={field}
-              />
-            </label>
-            <label className="text-sm">
-              Start date
-              <input
-                name="start"
-                type="date"
-                required
-                defaultValue={new Date().toISOString().slice(0, 10)}
-                className={field}
-              />
-            </label>
-            <div className="flex gap-2 md:col-span-5">
-              <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
-                Save loan
-              </button>
-              <button
-                type="button"
-                onClick={() => setPanel("")}
-                className="text-sm text-muted-foreground"
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
+          />
         )}
         {run.isError && (
           <p role="alert" className="mt-2 text-sm text-destructive">
@@ -1480,27 +1427,12 @@ function Dashboard() {
                   updateCustomer({
                     firm_id: firm.id,
                     id,
-                    data: { name: g("name"), phone: g("phone"), address: g("address") },
+                    data: readCustomerForm(g),
                   }),
                 );
               }}
             >
-              <label className="text-sm">
-                Name
-                <input name="name" defaultValue={editingCustomer.name} required className={field} />
-              </label>
-              <label className="text-sm">
-                Phone
-                <input name="phone" defaultValue={editingCustomer.phone ?? ""} className={field} />
-              </label>
-              <label className="text-sm">
-                Address
-                <input
-                  name="address"
-                  defaultValue={editingCustomer.address ?? ""}
-                  className={field}
-                />
-              </label>
+              <CustomerFormFields defaults={editingCustomer} />
               <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-3">
                 <button
                   disabled={run.isPending}
@@ -1869,13 +1801,33 @@ function Dashboard() {
                     return (
                       <tr key={loan.id} className="border-t align-top">
                         <td className="px-3.5 py-3">
-                          <div className="font-medium">{customer.name}</div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-medium">{customer.name}</span>
+                            {customer.page_ref && (
+                              <span className="rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
+                                Ref: {customer.page_ref}
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-muted-foreground">
                             from {loan.start_date} · {Number(loan.annual_rate)}% · {loan.months} mo
                           </div>
                           {nextDue && rowStatus !== "Closed" && (
                             <div className="text-[11px] text-foreground/75">
                               Next due: {nextDue}
+                            </div>
+                          )}
+                          {(customer.alt_phone || customer.guarantor_name || customer.id_proof) && (
+                            <div className="mt-0.5 text-[10px] text-muted-foreground">
+                              {[
+                                customer.alt_phone ? `Alt: ${customer.alt_phone}` : "",
+                                customer.id_proof ? `ID: ${customer.id_proof}` : "",
+                                customer.guarantor_name
+                                  ? `Guarantor: ${customer.guarantor_name}${customer.guarantor_phone ? ` (${customer.guarantor_phone})` : ""}`
+                                  : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </div>
                           )}
                         </td>

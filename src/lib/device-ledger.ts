@@ -10,6 +10,7 @@ import {
   emptyLedger,
   loanInput,
   mergeLedgers,
+  normalizeCustomerFields,
   paymentInput,
   validateLedger,
   type DeviceLedger,
@@ -159,10 +160,8 @@ export async function addCustomer({
   return change((ledger) => {
     checkFirm(ledger, firm_id);
     ledger.customers.push({
-      ...input,
+      ...normalizeCustomerFields(input),
       ...(firm_id ? { firm_id } : {}),
-      phone: input.phone || null,
-      address: input.address || null,
       id: crypto.randomUUID(),
       created_at: new Date().toISOString(),
     });
@@ -198,10 +197,8 @@ export async function addCustomers({
       }
       seen.add(key);
       ledger.customers.push({
-        ...input,
+        ...normalizeCustomerFields(input),
         ...(firm_id ? { firm_id } : {}),
-        phone: input.phone || null,
-        address: input.address || null,
         id: crypto.randomUUID(),
         created_at: now,
       });
@@ -270,10 +267,8 @@ export async function addCustomersAndLoans({
         }
         customerId = crypto.randomUUID();
         ledger.customers.push({
-          ...customer,
+          ...normalizeCustomerFields(customer),
           ...(firm_id ? { firm_id } : {}),
-          phone: customer.phone || null,
-          address: customer.address || null,
           id: customerId,
           created_at: now,
         });
@@ -291,10 +286,8 @@ export async function addCustomersAndLoans({
       if (!customerId) {
         customerId = crypto.randomUUID();
         ledger.customers.push({
-          ...customer,
+          ...normalizeCustomerFields(customer),
           ...(firm_id ? { firm_id } : {}),
-          phone: customer.phone || null,
-          address: customer.address || null,
           id: customerId,
           created_at: now,
         });
@@ -334,12 +327,20 @@ export async function addCustomersAndLoans({
 export async function addLoan({
   data,
   firm_id,
+  emis_paid = 0,
 }: {
   data: z.input<typeof loanInput>;
   firm_id?: string;
-}) {
+  emis_paid?: number;
+}): Promise<{ ok: true; loanId: string; repaymentsAdded: number }> {
   const input = loanInput.parse(data);
-  return change((ledger) => {
+  const paidCount = z.number().int().min(0).parse(emis_paid);
+  if (paidCount > input.months) {
+    throw new Error(`EMIs paid (${paidCount}) cannot exceed total months (${input.months}).`);
+  }
+  const loanId = crypto.randomUUID();
+  let repaymentsAdded = 0;
+  await change((ledger) => {
     checkFirm(ledger, firm_id);
     if (
       !ledger.customers.some(
@@ -347,8 +348,23 @@ export async function addLoan({
       )
     )
       throw new Error("Customer not found");
-    ledger.loans.push({ ...input, id: crypto.randomUUID(), created_at: new Date().toISOString() });
+    const now = new Date().toISOString();
+    ledger.loans.push({ ...input, id: loanId, created_at: now });
+    if (paidCount > 0) {
+      for (const payment of buildEmiRepayments({ ...input, emis_paid: paidCount })) {
+        ledger.repayments.push({
+          id: crypto.randomUUID(),
+          loan_id: loanId,
+          amount: payment.amount,
+          paid_on: payment.paid_on,
+          note: payment.note.replace(/^Imported /, "Backdated "),
+          created_at: now,
+        });
+        repaymentsAdded++;
+      }
+    }
   });
+  return { ok: true, loanId, repaymentsAdded };
 }
 export async function addRepayment({
   data,
@@ -399,9 +415,7 @@ export async function updateCustomer({
     const existing = ledger.customers[idx]!;
     ledger.customers[idx] = {
       ...existing,
-      name: input.name,
-      phone: input.phone || null,
-      address: input.address || null,
+      ...normalizeCustomerFields(input),
     };
   });
 }

@@ -2,7 +2,7 @@ rules_version = '2';
 
 // Assumed Data Model:
 // - Collection /firms/{firmId}: ownerId (string, immutable, == auth.uid, <= 128), name (string, 1..200), created_at (string, immutable, 1..64)
-// - Collection /customers/{customerId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), name (string, 1..200), phone (string|null, <= 300), address (string|null, <= 300), created_at (string, immutable, 1..64)
+// - Collection /customers/{customerId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), name (string, 1..200), phone (string|null, <= 300), address (string|null, <= 300), optional page_ref (string|null, <= 100), optional alt_phone (string|null, <= 100), optional id_proof (string|null, <= 200), optional guarantor_name (string|null, <= 200), optional guarantor_phone (string|null, <= 100), optional notes (string|null, <= 500), created_at (string, immutable, 1..64)
 // - Collection /loans/{loanId}: ownerId (string, immutable, == auth.uid, <= 128), customer_id (string, immutable, <= 128, refs /customers/{customerId}), principal (number, > 0 && <= 1e12), annual_rate (number, >= 0 && <= 1000), months (int, 1..1200), start_date (string, YYYY-MM-DD), created_at (string, immutable, 1..64)
 // - Collection /repayments/{repaymentId}: ownerId (string, immutable, == auth.uid, <= 128), loan_id (string, immutable, <= 128, refs /loans/{loanId}), amount (number, > 0 && <= 1e12), paid_on (string, YYYY-MM-DD), note (string|null, <= 300), created_at (string, immutable, 1..64)
 //
@@ -47,6 +47,10 @@ service cloud.firestore {
       return value == null || (value is string && value.size() <= maxLen);
     }
 
+    function isOptionalNullableString(data, key, maxLen) {
+      return !(key in data) || isNullableString(data[key], maxLen);
+    }
+
     function isValidFirm(data) {
       return data.keys().hasAll(['ownerId', 'name', 'created_at'])
         && data.keys().hasOnly(['ownerId', 'name', 'created_at'])
@@ -57,12 +61,31 @@ service cloud.firestore {
 
     function isValidCustomer(data) {
       return data.keys().hasAll(['ownerId', 'firm_id', 'name', 'phone', 'address', 'created_at'])
-        && data.keys().hasOnly(['ownerId', 'firm_id', 'name', 'phone', 'address', 'created_at'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'firm_id',
+          'name',
+          'phone',
+          'address',
+          'page_ref',
+          'alt_phone',
+          'id_proof',
+          'guarantor_name',
+          'guarantor_phone',
+          'notes',
+          'created_at'
+        ])
         && isValidId(data.ownerId)
         && isValidId(data.firm_id)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
         && isNullableString(data.phone, 300)
         && isNullableString(data.address, 300)
+        && isOptionalNullableString(data, 'page_ref', 100)
+        && isOptionalNullableString(data, 'alt_phone', 100)
+        && isOptionalNullableString(data, 'id_proof', 200)
+        && isOptionalNullableString(data, 'guarantor_name', 200)
+        && isOptionalNullableString(data, 'guarantor_phone', 100)
+        && isOptionalNullableString(data, 'notes', 500)
         && isValidTimestampString(data.created_at);
     }
 

@@ -376,7 +376,12 @@ function ReportsPage() {
                   nextDue: r.nextDue,
                 });
                 return [
-                  r.customer,
+                  <div key="c">
+                    <div className="font-medium">{r.customer}</div>
+                    {r.pageRef && (
+                      <div className="text-[11px] text-muted-foreground">Ref: {r.pageRef}</div>
+                    )}
+                  </div>,
                   tel || wa ? (
                     <div className="flex items-center gap-1.5 whitespace-nowrap">
                       {tel && (

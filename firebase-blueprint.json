@@ -53,6 +53,36 @@
           "description": "Customer address or city.",
           "maxLength": 300
         },
+        "page_ref": {
+          "type": ["string", "null"],
+          "description": "Optional physical ledger book / page reference.",
+          "maxLength": 100
+        },
+        "alt_phone": {
+          "type": ["string", "null"],
+          "description": "Optional alternate phone number.",
+          "maxLength": 100
+        },
+        "id_proof": {
+          "type": ["string", "null"],
+          "description": "Optional ID proof reference (e.g., last 4 digits of Aadhaar or PAN).",
+          "maxLength": 200
+        },
+        "guarantor_name": {
+          "type": ["string", "null"],
+          "description": "Optional guarantor or reference person name.",
+          "maxLength": 200
+        },
+        "guarantor_phone": {
+          "type": ["string", "null"],
+          "description": "Optional guarantor phone number.",
+          "maxLength": 100
+        },
+        "notes": {
+          "type": ["string", "null"],
+          "description": "Optional notes or remarks about the borrower.",
+          "maxLength": 500
+        },
         "created_at": {
           "type": "string",
           "description": "ISO timestamp when the customer was created.",

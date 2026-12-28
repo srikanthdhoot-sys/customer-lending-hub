@@ -68,7 +68,11 @@ export async function updateCustomerRecord(args: {
   return uid ? updateCloudCustomer(uid, args) : updateCustomer(args);
 }
 
-export async function addLoanRecord(args: { data: z.input<typeof loanInput>; firm_id?: string }) {
+export async function addLoanRecord(args: {
+  data: z.input<typeof loanInput>;
+  firm_id?: string;
+  emis_paid?: number;
+}) {
   const uid = activeUid();
   return uid ? addCloudLoan(uid, args) : addLoan(args);
 }

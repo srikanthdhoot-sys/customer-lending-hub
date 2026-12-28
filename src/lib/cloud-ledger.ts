@@ -21,6 +21,7 @@ import {
   customerInput,
   loanInput,
   mergeLedgers,
+  normalizeCustomerFields,
   paymentInput,
   validateLedger,
   type DeviceLedger,
@@ -73,12 +74,19 @@ export async function getCloudLedger(uid: string): Promise<DeviceLedger> {
   const customers = customersSnap.docs
     .map((d) => {
       const data = d.data();
+      const opt = (key: string) => (typeof data[key] === "string" ? data[key] : null);
       return {
         id: d.id,
         ...(typeof data["firm_id"] === "string" ? { firm_id: data["firm_id"] } : {}),
         name: String(data["name"] ?? ""),
-        phone: typeof data["phone"] === "string" ? data["phone"] : null,
-        address: typeof data["address"] === "string" ? data["address"] : null,
+        phone: opt("phone"),
+        address: opt("address"),
+        page_ref: opt("page_ref"),
+        alt_phone: opt("alt_phone"),
+        id_proof: opt("id_proof"),
+        guarantor_name: opt("guarantor_name"),
+        guarantor_phone: opt("guarantor_phone"),
+        notes: opt("notes"),
         created_at: String(data["created_at"] ?? ""),
       };
     })
@@ -149,9 +157,7 @@ export async function addCloudCustomer(
     await setDoc(doc(db, "customers", id), {
       ownerId: uid,
       firm_id,
-      name: input.name,
-      phone: input.phone || null,
-      address: input.address || null,
+      ...normalizeCustomerFields(input),
       created_at: new Date().toISOString(),
     });
   } catch (err) {
@@ -162,15 +168,24 @@ export async function addCloudCustomer(
 
 export async function addCloudLoan(
   uid: string,
-  { data, firm_id }: { data: z.input<typeof loanInput>; firm_id?: string },
-): Promise<{ ok: true }> {
+  {
+    data,
+    firm_id,
+    emis_paid = 0,
+  }: { data: z.input<typeof loanInput>; firm_id?: string; emis_paid?: number },
+): Promise<{ ok: true; loanId: string; repaymentsAdded: number }> {
   const input = loanInput.parse(data);
+  const paidCount = z.number().int().min(0).parse(emis_paid);
+  if (paidCount > input.months) {
+    throw new Error(`EMIs paid (${paidCount}) cannot exceed total months (${input.months}).`);
+  }
   if (!firm_id) throw new Error("Choose a firm before saving");
   const current = await getCloudLedger(uid);
   if (!current.customers.some((c) => c.id === input.customer_id && c.firm_id === firm_id)) {
     throw new Error("Customer not found");
   }
   const id = crypto.randomUUID();
+  const now = new Date().toISOString();
   const db = getFirebaseDb();
   try {
     await setDoc(doc(db, "loans", id), {
@@ -180,12 +195,31 @@ export async function addCloudLoan(
       annual_rate: input.annual_rate,
       months: input.months,
       start_date: input.start_date,
-      created_at: new Date().toISOString(),
+      created_at: now,
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `loans/${id}`);
   }
-  return { ok: true };
+  let repaymentsAdded = 0;
+  if (paidCount > 0) {
+    const repaymentOps: BatchOp[] = buildEmiRepayments({ ...input, emis_paid: paidCount }).map(
+      (payment) => ({
+        collectionName: "repayments",
+        id: crypto.randomUUID(),
+        data: {
+          ownerId: uid,
+          loan_id: id,
+          amount: payment.amount,
+          paid_on: payment.paid_on,
+          note: payment.note.replace(/^Imported /, "Backdated "),
+          created_at: now,
+        },
+      }),
+    );
+    await commitBatches(repaymentOps);
+    repaymentsAdded = repaymentOps.length;
+  }
+  return { ok: true, loanId: id, repaymentsAdded };
 }
 
 export async function addCloudRepayment(
@@ -250,11 +284,7 @@ export async function updateCloudCustomer(
   }
   const db = getFirebaseDb();
   try {
-    await updateDoc(doc(db, "customers", id), {
-      name: input.name,
-      phone: input.phone || null,
-      address: input.address || null,
-    });
+    await updateDoc(doc(db, "customers", id), normalizeCustomerFields(input));
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `customers/${id}`);
   }
@@ -396,9 +426,7 @@ export async function addCloudCustomersAndLoans(
         data: {
           ownerId: uid,
           firm_id,
-          name: customer.name,
-          phone: customer.phone || null,
-          address: customer.address || null,
+          ...normalizeCustomerFields(customer),
           created_at: now,
         },
       });
@@ -420,9 +448,7 @@ export async function addCloudCustomersAndLoans(
         data: {
           ownerId: uid,
           firm_id,
-          name: customer.name,
-          phone: customer.phone || null,
-          address: customer.address || null,
+          ...normalizeCustomerFields(customer),
           created_at: now,
         },
       });
@@ -516,6 +542,12 @@ export async function mergeLedgerIntoCloud(
         name: c.name,
         phone: c.phone ?? null,
         address: c.address ?? null,
+        page_ref: c.page_ref ?? null,
+        alt_phone: c.alt_phone ?? null,
+        id_proof: c.id_proof ?? null,
+        guarantor_name: c.guarantor_name ?? null,
+        guarantor_phone: c.guarantor_phone ?? null,
+        notes: c.notes ?? null,
         created_at: c.created_at || now,
       },
     }));
