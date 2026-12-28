@@ -12,6 +12,7 @@ import {
   BarChart3,
   Building2,
   CalendarCheck2,
+  Camera,
   Clock,
   Download,
   FileSpreadsheet,
@@ -48,6 +49,7 @@ import {
   readCustomerForm,
   type DeviceRepayment,
 } from "@/components/ledger-forms";
+import { LedgerScanPanel } from "@/components/ledger-scan-panel";
 import { callHref, whatsappReceiptUrl, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
@@ -379,6 +381,7 @@ function CustomerImportPanel({
   existingLoans,
   onImported,
   onCancel,
+  onOpenScan,
 }: {
   firmId: string;
   firmName: string;
@@ -386,6 +389,7 @@ function CustomerImportPanel({
   existingLoans: ExistingLoanRef[];
   onImported: (message: string) => Promise<void>;
   onCancel: () => void;
+  onOpenScan?: () => void;
 }) {
   const [matrix, setMatrix] = useState<string[][] | null>(null);
   const [fileName, setFileName] = useState("");
@@ -480,13 +484,25 @@ function CustomerImportPanel({
             <strong>EMIs Paid</strong>.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={downloadCustomerTemplate}
-          className="rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium"
-        >
-          Download sample CSV
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {onOpenScan && (
+            <button
+              type="button"
+              onClick={onOpenScan}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-primary/40 bg-primary/5 px-3 py-1.5 text-xs font-medium text-primary hover:bg-primary/10"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              Have a paper ledger? Scan a page
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={downloadCustomerTemplate}
+            className="rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium"
+          >
+            Download sample CSV
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-4">
@@ -652,7 +668,7 @@ function Dashboard() {
   const [restored, setRestored] = useState(false);
   const [importNotice, setImportNotice] = useState("");
   const [lastPayment, setLastPayment] = useState<LastPaymentNotice | null>(null);
-  const [panel, setPanel] = useState<"" | "customer" | "loan" | "import">("");
+  const [panel, setPanel] = useState<"" | "customer" | "loan" | "import" | "scan">("");
   const [showAllFirms, setShowAllFirms] = useState(false);
   const [showCollectionSheet, setShowCollectionSheet] = useState(false);
   const [payFor, setPayFor] = useState<string | null>(null);
@@ -1204,6 +1220,16 @@ function Dashboard() {
               Import
             </button>
             <button
+              onClick={() => {
+                setImportNotice("");
+                setPanel("scan");
+              }}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-primary/40 bg-primary/5 px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/10"
+            >
+              <Camera className="h-4 w-4" />
+              Scan Page
+            </button>
+            <button
               onClick={() =>
                 void exportAllCustomers(
                   firmData.customers,
@@ -1315,6 +1341,22 @@ function Dashboard() {
             firmName={firm.name}
             existingCustomers={firmData.customers}
             existingLoans={firmData.loans}
+            onImported={async (message) => {
+              setBackup(null);
+              setPanel("");
+              setImportNotice(message);
+              await refresh();
+            }}
+            onCancel={() => setPanel("")}
+            onOpenScan={() => setPanel("scan")}
+          />
+        )}
+
+        {panel === "scan" && (
+          <LedgerScanPanel
+            key={firm.id}
+            firmId={firm.id}
+            firmName={firm.name}
             onImported={async (message) => {
               setBackup(null);
               setPanel("");
