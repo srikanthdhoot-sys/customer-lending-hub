@@ -16,3 +16,4 @@ src/test/
 drizzle/
 supabase/
 node_modules/
+android-app/

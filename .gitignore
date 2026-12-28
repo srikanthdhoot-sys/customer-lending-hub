@@ -30,3 +30,9 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Android APK build outputs & keys
+android-app/build/
+android-app/dist/
+*.keystore
+*.jks
