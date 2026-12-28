@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { customerDuplicateKey } from "./customer-import";
 import {
   customerInput,
   emptyLedger,
@@ -161,6 +162,48 @@ export async function addCustomer({
       created_at: new Date().toISOString(),
     });
   });
+}
+
+/** Import multiple validated customers into one firm atomically inside the ledger write lock. */
+export async function addCustomers({
+  rows,
+  firm_id,
+  skipDuplicates = true,
+}: {
+  rows: z.input<typeof customerInput>[];
+  firm_id?: string;
+  skipDuplicates?: boolean;
+}): Promise<{ ok: true; added: number; skipped: number }> {
+  const parsed = z.array(customerInput).min(1).max(5000).parse(rows);
+  let added = 0;
+  let skipped = 0;
+  await change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const seen = new Set(
+      ledger.customers
+        .filter((c) => !ledger.firms.length || c.firm_id === firm_id)
+        .map(customerDuplicateKey),
+    );
+    const now = new Date().toISOString();
+    for (const input of parsed) {
+      const key = customerDuplicateKey(input);
+      if (skipDuplicates && seen.has(key)) {
+        skipped++;
+        continue;
+      }
+      seen.add(key);
+      ledger.customers.push({
+        ...input,
+        ...(firm_id ? { firm_id } : {}),
+        phone: input.phone || null,
+        address: input.address || null,
+        id: crypto.randomUUID(),
+        created_at: now,
+      });
+      added++;
+    }
+  });
+  return { ok: true, added, skipped };
 }
 export async function addLoan({
   data,

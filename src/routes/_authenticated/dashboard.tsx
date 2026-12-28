@@ -9,6 +9,7 @@ import {
 import { Fragment, useState } from "react";
 import {
   addCustomer,
+  addCustomers,
   addLoan,
   addRepayment,
   getLedger,
@@ -18,6 +19,11 @@ import {
   restoreBackup,
   setupFirms,
 } from "@/lib/device-ledger";
+import {
+  buildCustomerImportPreview,
+  downloadCustomerTemplate,
+  readCustomerFile,
+} from "@/lib/customer-import";
 import { downloadBackup } from "@/lib/device-backup";
 import { ledgerForFirm } from "@/lib/device-schema";
 import { inr, loanSummary } from "@/lib/emi";
@@ -306,6 +312,214 @@ function FirmSetup({
   );
 }
 
+function CustomerImportPanel({
+  firmId,
+  firmName,
+  existingCustomers,
+  onImported,
+  onCancel,
+}: {
+  firmId: string;
+  firmName: string;
+  existingCustomers: { name: string; phone?: string | null }[];
+  onImported: (message: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [matrix, setMatrix] = useState<string[][] | null>(null);
+  const [fileName, setFileName] = useState("");
+  const [skipDuplicates, setSkipDuplicates] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  let preview: ReturnType<typeof buildCustomerImportPreview> | null = null;
+  let previewError = "";
+  if (matrix) {
+    try {
+      preview = buildCustomerImportPreview(matrix, existingCustomers, skipDuplicates);
+    } catch (err) {
+      previewError = err instanceof Error ? err.message : "Could not validate file.";
+    }
+  }
+
+  async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    setError("");
+    setMatrix(null);
+    setFileName("");
+    if (!file) return;
+    setBusy(true);
+    try {
+      const parsed = await readCustomerFile(file);
+      // Validate immediately so header/empty errors appear right away.
+      buildCustomerImportPreview(parsed, existingCustomers, skipDuplicates);
+      setMatrix(parsed);
+      setFileName(file.name);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not read file.");
+      e.target.value = "";
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleImport() {
+    if (!preview || !preview.ready.length) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await addCustomers({
+        firm_id: firmId,
+        rows: preview.ready,
+        skipDuplicates,
+      });
+      const skippedTotal = preview.duplicateCount + result.skipped;
+      const parts = [
+        `Imported ${result.added} ${result.added === 1 ? "customer" : "customers"} into ${firmName}`,
+      ];
+      if (skippedTotal > 0) parts.push(`${skippedTotal} duplicate(s) skipped`);
+      if (preview.invalidCount > 0) parts.push(`${preview.invalidCount} invalid row(s) skipped`);
+      await onImported(`${parts.join(" · ")}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not import customers.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const displayError = error || previewError;
+
+  return (
+    <section className="mt-4 space-y-4 rounded-xl border bg-card p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-display text-lg">Import customers into {firmName}</h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Upload a <strong>.csv</strong> or <strong>.xlsx</strong> file with columns{" "}
+            <strong>Name</strong> (required), <strong>Phone</strong>, and <strong>Address</strong>.
+            Other firms are not affected.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={downloadCustomerTemplate}
+          className="rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium"
+        >
+          Download sample CSV
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-4">
+        <label className="grid gap-1 text-sm max-sm:w-full">
+          Customer file (.csv or .xlsx)
+          <input
+            type="file"
+            accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            disabled={busy}
+            onChange={(e) => void handleFile(e)}
+            className="mt-1 block w-full text-sm file:mr-3 file:rounded-lg file:border file:border-input file:bg-muted file:px-3 file:py-1.5 file:text-xs file:font-medium"
+          />
+        </label>
+        <label className="flex items-center gap-2 text-sm sm:mt-5">
+          <input
+            type="checkbox"
+            checked={skipDuplicates}
+            onChange={(e) => setSkipDuplicates(e.target.checked)}
+          />
+          Skip duplicates in {firmName} or repeated in file
+        </label>
+      </div>
+
+      {displayError && (
+        <p role="alert" className="text-sm text-destructive">
+          {displayError}
+        </p>
+      )}
+
+      {preview && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-medium text-foreground">{fileName}</span>
+            <span className="rounded-full bg-primary/10 px-2.5 py-1 text-primary">
+              {preview.ready.length} ready
+            </span>
+            {preview.duplicateCount > 0 && (
+              <span className="rounded-full bg-muted px-2.5 py-1 text-muted-foreground">
+                {preview.duplicateCount} duplicate(s)
+              </span>
+            )}
+            {preview.invalidCount > 0 && (
+              <span className="rounded-full bg-destructive/10 px-2.5 py-1 text-destructive">
+                {preview.invalidCount} invalid
+              </span>
+            )}
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-muted uppercase text-muted-foreground">
+                <tr>
+                  <th className="whitespace-nowrap px-3 py-2">Row</th>
+                  <th className="whitespace-nowrap px-3 py-2">Name</th>
+                  <th className="whitespace-nowrap px-3 py-2">Phone</th>
+                  <th className="whitespace-nowrap px-3 py-2">Address</th>
+                  <th className="whitespace-nowrap px-3 py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {preview.rows.slice(0, 20).map((row) => (
+                  <tr key={row.rowNumber} className="border-t">
+                    <td className="px-3 py-2 text-muted-foreground">{row.rowNumber}</td>
+                    <td className="px-3 py-2 font-medium">{row.name || "—"}</td>
+                    <td className="px-3 py-2">{row.phone || "—"}</td>
+                    <td className="px-3 py-2">{row.address || "—"}</td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={
+                          row.status === "ready"
+                            ? "text-primary"
+                            : row.status === "invalid"
+                              ? "text-destructive"
+                              : "text-muted-foreground"
+                        }
+                      >
+                        {row.reason}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {preview.rows.length > 20 && (
+            <p className="text-xs text-muted-foreground">
+              Showing first 20 of {preview.rows.length} rows. All {preview.ready.length} ready rows
+              will be imported.
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          disabled={busy || !preview || preview.ready.length === 0}
+          onClick={() => void handleImport()}
+          className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
+        >
+          {busy
+            ? "Working…"
+            : preview
+              ? `Import ${preview.ready.length} ${preview.ready.length === 1 ? "customer" : "customers"} into ${firmName}`
+              : `Import customers into ${firmName}`}
+        </button>
+        <button type="button" onClick={onCancel} className="text-sm text-muted-foreground">
+          Cancel
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const qc = useQueryClient();
@@ -317,7 +531,8 @@ function Dashboard() {
   const [restoreOpen, setRestoreOpen] = useState(false);
   const [backupBusy, setBackupBusy] = useState(false);
   const [restored, setRestored] = useState(false);
-  const [panel, setPanel] = useState<"" | "customer" | "loan">("");
+  const [importNotice, setImportNotice] = useState("");
+  const [panel, setPanel] = useState<"" | "customer" | "loan" | "import">("");
   const [payFor, setPayFor] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("All");
@@ -425,6 +640,7 @@ function Dashboard() {
               setPanel("");
               setPayFor(null);
               setLoanFor("");
+              setImportNotice("");
             }}
             className="rounded-lg border border-primary-foreground/40 bg-primary px-3 py-2 text-sm text-primary-foreground"
           >
@@ -590,6 +806,15 @@ function Dashboard() {
             + Loan
           </button>
           <button
+            onClick={() => {
+              setImportNotice("");
+              setPanel("import");
+            }}
+            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium"
+          >
+            Import customers
+          </button>
+          <button
             onClick={() =>
               void exportAllCustomers(
                 firmData.customers,
@@ -676,6 +901,38 @@ function Dashboard() {
             </button>
           )}
         </div>
+
+        {importNotice && (
+          <div
+            role="status"
+            className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm"
+          >
+            <span>{importNotice}</span>
+            <button
+              type="button"
+              onClick={() => setImportNotice("")}
+              className="text-xs text-muted-foreground underline"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {panel === "import" && (
+          <CustomerImportPanel
+            key={firm.id}
+            firmId={firm.id}
+            firmName={firm.name}
+            existingCustomers={firmData.customers}
+            onImported={async (message) => {
+              setBackup(null);
+              setPanel("");
+              setImportNotice(message);
+              await refresh();
+            }}
+            onCancel={() => setPanel("")}
+          />
+        )}
 
         {panel === "customer" && (
           <form
