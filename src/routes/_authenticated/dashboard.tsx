@@ -7,18 +7,18 @@ import {
   useQueryErrorResetBoundary,
 } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
+import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
 import {
-  addCustomer,
-  addCustomersAndLoans,
-  addLoan,
-  addRepayment,
-  getLedger,
-  convertLegacyLedger,
-  LEGACY_PASSWORD_REQUIRED,
-  backupBlob,
-  restoreBackup,
-  setupFirms,
-} from "@/lib/device-ledger";
+  addCustomerRecord as addCustomer,
+  addCustomersAndLoansRecords as addCustomersAndLoans,
+  addLoanRecord as addLoan,
+  addRepaymentRecord as addRepayment,
+  backupActiveBlob as backupBlob,
+  getActiveLedger as getLedger,
+  restoreActiveBackup as restoreBackup,
+  setupFirmRecords as setupFirms,
+} from "@/lib/ledger-store";
 import {
   buildCustomerImportPreview,
   downloadCustomerTemplate,
@@ -176,6 +176,7 @@ function FirmSetup({
         </div>
       </header>
       <main className="mx-auto max-w-xl px-4 py-10">
+        <CloudAuthBar />
         <section className="rounded-xl border bg-card p-6">
           <h2 className="font-display text-2xl">Set up your three firms</h2>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -695,6 +696,7 @@ function Dashboard() {
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-8">
+        <CloudAuthBar />
         <section className="mb-6 rounded-xl border bg-card p-4">
           <p className="text-sm">
             Saved only in this browser on this device, with no login. Anyone using this browser

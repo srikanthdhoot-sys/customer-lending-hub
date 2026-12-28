@@ -2,12 +2,13 @@ import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryErrorResetBoundary } from "@tanstack/react-query";
 import { useState } from "react";
 import { z } from "zod";
-import { getLedger } from "@/lib/device-ledger";
+import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { getActiveLedger } from "@/lib/ledger-store";
 import { localDate, prepareReports, type Reports } from "@/lib/reports";
 import { downloadReport, reportExcel } from "@/lib/report-excel";
 import { inr } from "@/lib/emi";
 
-const dataQuery = queryOptions({ queryKey: ["ledger"], queryFn: () => getLedger() });
+const dataQuery = queryOptions({ queryKey: ["ledger"], queryFn: () => getActiveLedger() });
 export const Route = createFileRoute("/_authenticated/reports")({
   validateSearch: z.object({
     firm: z.string().optional(),
@@ -161,7 +162,8 @@ function ReportsPage() {
   const to = search.to ?? today;
   if (!firm) {
     return (
-      <main className="p-8">
+      <main className="mx-auto max-w-xl p-8">
+        <CloudAuthBar />
         <h1 className="font-display text-2xl">Set up your firms first</h1>
         <Link to="/dashboard" className="mt-4 block underline">
           Back to customers
@@ -190,6 +192,7 @@ function ReportsPage() {
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-8">
+        <CloudAuthBar />
         <form
           key={`${firm.id}:${from}:${to}`}
           className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-4"

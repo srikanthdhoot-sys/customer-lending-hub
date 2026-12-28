@@ -1,0 +1,449 @@
+import {
+  collection,
+  doc,
+  getDocs,
+  query,
+  setDoc,
+  where,
+  writeBatch,
+  type DocumentData,
+} from "firebase/firestore";
+import { z } from "zod";
+import {
+  buildEmiRepayments,
+  customerDuplicateKey,
+  importedLoanSchema,
+  loanDuplicateKey,
+} from "./customer-import";
+import {
+  customerInput,
+  loanInput,
+  mergeLedgers,
+  paymentInput,
+  validateLedger,
+  type DeviceLedger,
+} from "./device-schema";
+import { getFirebaseDb, handleFirestoreError, OperationType } from "./firebase";
+
+const BATCH_LIMIT = 400;
+
+type BatchOp = {
+  collectionName: "firms" | "customers" | "loans" | "repayments";
+  id: string;
+  data: DocumentData;
+};
+
+async function commitBatches(ops: BatchOp[]): Promise<void> {
+  if (!ops.length) return;
+  const db = getFirebaseDb();
+  for (let i = 0; i < ops.length; i += BATCH_LIMIT) {
+    const chunk = ops.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.set(doc(db, op.collectionName, op.id), op.data);
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, chunk[0]?.collectionName ?? null);
+    }
+  }
+}
+
+export async function getCloudLedger(uid: string): Promise<DeviceLedger> {
+  const db = getFirebaseDb();
+  const q = (col: string) => query(collection(db, col), where("ownerId", "==", uid));
+  const [firmsSnap, customersSnap, loansSnap, repaymentsSnap] = await Promise.all([
+    getDocs(q("firms")).catch((err) => handleFirestoreError(err, OperationType.LIST, "firms")),
+    getDocs(q("customers")).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, "customers"),
+    ),
+    getDocs(q("loans")).catch((err) => handleFirestoreError(err, OperationType.LIST, "loans")),
+    getDocs(q("repayments")).catch((err) =>
+      handleFirestoreError(err, OperationType.LIST, "repayments"),
+    ),
+  ]);
+
+  const firms = firmsSnap.docs
+    .map((d) => ({ id: d.id, name: String(d.data()["name"] ?? "") }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const customers = customersSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ...(typeof data["firm_id"] === "string" ? { firm_id: data["firm_id"] } : {}),
+        name: String(data["name"] ?? ""),
+        phone: typeof data["phone"] === "string" ? data["phone"] : null,
+        address: typeof data["address"] === "string" ? data["address"] : null,
+        created_at: String(data["created_at"] ?? ""),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+
+  const loans = loansSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      customer_id: String(data["customer_id"] ?? ""),
+      principal: Number(data["principal"]),
+      annual_rate: Number(data["annual_rate"]),
+      months: Number(data["months"]),
+      start_date: String(data["start_date"] ?? ""),
+      created_at: String(data["created_at"] ?? ""),
+    };
+  });
+
+  const repayments = repaymentsSnap.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      loan_id: String(data["loan_id"] ?? ""),
+      amount: Number(data["amount"]),
+      paid_on: String(data["paid_on"] ?? ""),
+      note: typeof data["note"] === "string" ? data["note"] : null,
+      created_at: String(data["created_at"] ?? ""),
+    };
+  });
+
+  return validateLedger({ firms, customers, loans, repayments });
+}
+
+export async function setupCloudFirms(
+  uid: string,
+  names: string[],
+  existingIndex: number,
+): Promise<{ ok: true; firmId: string }> {
+  const input = z.array(z.string().trim().min(1).max(200)).length(3).parse(names);
+  if (new Set(input.map((n) => n.toLowerCase())).size !== 3) {
+    throw new Error("Use three different firm names");
+  }
+  if (!Number.isInteger(existingIndex) || existingIndex < 0 || existingIndex > 2) {
+    throw new Error("Choose the firm for existing records");
+  }
+  const current = await getCloudLedger(uid);
+  if (current.firms.length) throw new Error("Firms are already set up");
+  const now = new Date().toISOString();
+  const firmOps: BatchOp[] = input.map((name) => ({
+    collectionName: "firms",
+    id: crypto.randomUUID(),
+    data: { ownerId: uid, name, created_at: now },
+  }));
+  await commitBatches(firmOps);
+  const firmId = firmOps[existingIndex]?.id ?? firmOps[0]!.id;
+  return { ok: true, firmId };
+}
+
+export async function addCloudCustomer(
+  uid: string,
+  { data, firm_id }: { data: z.input<typeof customerInput>; firm_id?: string },
+): Promise<{ ok: true }> {
+  const input = customerInput.parse(data);
+  if (!firm_id) throw new Error("Choose a firm before saving");
+  const id = crypto.randomUUID();
+  const db = getFirebaseDb();
+  try {
+    await setDoc(doc(db, "customers", id), {
+      ownerId: uid,
+      firm_id,
+      name: input.name,
+      phone: input.phone || null,
+      address: input.address || null,
+      created_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `customers/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function addCloudLoan(
+  uid: string,
+  { data, firm_id }: { data: z.input<typeof loanInput>; firm_id?: string },
+): Promise<{ ok: true }> {
+  const input = loanInput.parse(data);
+  if (!firm_id) throw new Error("Choose a firm before saving");
+  const current = await getCloudLedger(uid);
+  if (!current.customers.some((c) => c.id === input.customer_id && c.firm_id === firm_id)) {
+    throw new Error("Customer not found");
+  }
+  const id = crypto.randomUUID();
+  const db = getFirebaseDb();
+  try {
+    await setDoc(doc(db, "loans", id), {
+      ownerId: uid,
+      customer_id: input.customer_id,
+      principal: input.principal,
+      annual_rate: input.annual_rate,
+      months: input.months,
+      start_date: input.start_date,
+      created_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `loans/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function addCloudRepayment(
+  uid: string,
+  { data, firm_id }: { data: z.input<typeof paymentInput>; firm_id?: string },
+): Promise<{ ok: true }> {
+  const input = paymentInput.parse(data);
+  if (!firm_id) throw new Error("Choose a firm before saving");
+  const current = await getCloudLedger(uid);
+  const ownsLoan = current.loans.some(
+    (l) =>
+      l.id === input.loan_id &&
+      current.customers.some((c) => c.id === l.customer_id && c.firm_id === firm_id),
+  );
+  if (!ownsLoan) throw new Error("Loan not found");
+  const id = crypto.randomUUID();
+  const db = getFirebaseDb();
+  try {
+    await setDoc(doc(db, "repayments", id), {
+      ownerId: uid,
+      loan_id: input.loan_id,
+      amount: input.amount,
+      paid_on: input.paid_on,
+      note: input.note || null,
+      created_at: new Date().toISOString(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, `repayments/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function addCloudCustomersAndLoans(
+  uid: string,
+  {
+    items,
+    firm_id,
+    skipDuplicates = true,
+  }: {
+    items: {
+      customer: z.input<typeof customerInput>;
+      loan?: z.input<typeof importedLoanSchema>;
+    }[];
+    firm_id?: string;
+    skipDuplicates?: boolean;
+  },
+): Promise<{
+  ok: true;
+  customersAdded: number;
+  loansAdded: number;
+  repaymentsAdded: number;
+  skipped: number;
+}> {
+  if (!firm_id) throw new Error("Choose a firm before saving");
+  const parsed = z
+    .array(z.object({ customer: customerInput, loan: importedLoanSchema.optional() }))
+    .min(1)
+    .max(5000)
+    .parse(items);
+  const current = await getCloudLedger(uid);
+  if (!current.firms.some((f) => f.id === firm_id)) throw new Error("Choose a firm before saving");
+
+  const firmCustomers = current.customers.filter((c) => c.firm_id === firm_id);
+  const customerIdByKey = new Map<string, string>();
+  const customerKeyById = new Map<string, string>();
+  for (const c of firmCustomers) {
+    const ck = customerDuplicateKey(c);
+    if (!customerIdByKey.has(ck)) customerIdByKey.set(ck, c.id);
+    customerKeyById.set(c.id, ck);
+  }
+  const seenLoans = new Set<string>();
+  for (const l of current.loans) {
+    const ck = customerKeyById.get(l.customer_id);
+    if (ck) seenLoans.add(loanDuplicateKey(ck, l));
+  }
+
+  const customerOps: BatchOp[] = [];
+  const loanOps: BatchOp[] = [];
+  const repaymentOps: BatchOp[] = [];
+  let skipped = 0;
+  const now = new Date().toISOString();
+
+  for (const { customer, loan } of parsed) {
+    const ck = customerDuplicateKey(customer);
+    let customerId = customerIdByKey.get(ck);
+
+    if (!loan) {
+      if (skipDuplicates && customerId) {
+        skipped++;
+        continue;
+      }
+      customerId = crypto.randomUUID();
+      customerOps.push({
+        collectionName: "customers",
+        id: customerId,
+        data: {
+          ownerId: uid,
+          firm_id,
+          name: customer.name,
+          phone: customer.phone || null,
+          address: customer.address || null,
+          created_at: now,
+        },
+      });
+      customerIdByKey.set(ck, customerId);
+      continue;
+    }
+
+    const lk = loanDuplicateKey(ck, loan);
+    if (skipDuplicates && seenLoans.has(lk)) {
+      skipped++;
+      continue;
+    }
+
+    if (!customerId) {
+      customerId = crypto.randomUUID();
+      customerOps.push({
+        collectionName: "customers",
+        id: customerId,
+        data: {
+          ownerId: uid,
+          firm_id,
+          name: customer.name,
+          phone: customer.phone || null,
+          address: customer.address || null,
+          created_at: now,
+        },
+      });
+      customerIdByKey.set(ck, customerId);
+    }
+
+    const loanId = crypto.randomUUID();
+    loanOps.push({
+      collectionName: "loans",
+      id: loanId,
+      data: {
+        ownerId: uid,
+        customer_id: customerId,
+        principal: loan.principal,
+        annual_rate: loan.annual_rate,
+        months: loan.months,
+        start_date: loan.start_date,
+        created_at: now,
+      },
+    });
+    seenLoans.add(lk);
+
+    for (const payment of buildEmiRepayments(loan)) {
+      repaymentOps.push({
+        collectionName: "repayments",
+        id: crypto.randomUUID(),
+        data: {
+          ownerId: uid,
+          loan_id: loanId,
+          amount: payment.amount,
+          paid_on: payment.paid_on,
+          note: payment.note,
+          created_at: now,
+        },
+      });
+    }
+  }
+
+  // Commit in parent-before-child order so Firestore rules pass even across >400-op batches.
+  await commitBatches(customerOps);
+  await commitBatches(loanOps);
+  await commitBatches(repaymentOps);
+
+  return {
+    ok: true,
+    customersAdded: customerOps.length,
+    loansAdded: loanOps.length,
+    repaymentsAdded: repaymentOps.length,
+    skipped,
+  };
+}
+
+/** Merge a validated ledger (local IndexedDB or restored backup) into Firestore without overwriting existing IDs. */
+export async function mergeLedgerIntoCloud(
+  uid: string,
+  incoming: DeviceLedger,
+): Promise<{
+  firmsAdded: number;
+  customersAdded: number;
+  loansAdded: number;
+  repaymentsAdded: number;
+}> {
+  const current = await getCloudLedger(uid);
+  if (incoming.customers.some((c) => !c.firm_id)) {
+    throw new Error(
+      "This backup has customers without a firm. Set up firms on your device first, then sync to cloud.",
+    );
+  }
+  const merged = mergeLedgers(current, incoming);
+  const existingFirms = new Set(current.firms.map((f) => f.id));
+  const existingCustomers = new Set(current.customers.map((c) => c.id));
+  const existingLoans = new Set(current.loans.map((l) => l.id));
+  const existingRepayments = new Set(current.repayments.map((p) => p.id));
+  const now = new Date().toISOString();
+
+  const firmOps: BatchOp[] = merged.firms
+    .filter((f) => !existingFirms.has(f.id))
+    .map((f) => ({
+      collectionName: "firms",
+      id: f.id,
+      data: { ownerId: uid, name: f.name, created_at: now },
+    }));
+  const customerOps: BatchOp[] = merged.customers
+    .filter((c) => !existingCustomers.has(c.id))
+    .map((c) => ({
+      collectionName: "customers",
+      id: c.id,
+      data: {
+        ownerId: uid,
+        firm_id: c.firm_id ?? "",
+        name: c.name,
+        phone: c.phone ?? null,
+        address: c.address ?? null,
+        created_at: c.created_at || now,
+      },
+    }));
+  const loanOps: BatchOp[] = merged.loans
+    .filter((l) => !existingLoans.has(l.id))
+    .map((l) => ({
+      collectionName: "loans",
+      id: l.id,
+      data: {
+        ownerId: uid,
+        customer_id: l.customer_id,
+        principal: l.principal,
+        annual_rate: l.annual_rate,
+        months: l.months,
+        start_date: l.start_date,
+        created_at: l.created_at || now,
+      },
+    }));
+  const repaymentOps: BatchOp[] = merged.repayments
+    .filter((p) => !existingRepayments.has(p.id))
+    .map((p) => ({
+      collectionName: "repayments",
+      id: p.id,
+      data: {
+        ownerId: uid,
+        loan_id: p.loan_id,
+        amount: p.amount,
+        paid_on: p.paid_on,
+        note: p.note ?? null,
+        created_at: p.created_at || now,
+      },
+    }));
+
+  await commitBatches(firmOps);
+  await commitBatches(customerOps);
+  await commitBatches(loanOps);
+  await commitBatches(repaymentOps);
+
+  return {
+    firmsAdded: firmOps.length,
+    customersAdded: customerOps.length,
+    loansAdded: loanOps.length,
+    repaymentsAdded: repaymentOps.length,
+  };
+}

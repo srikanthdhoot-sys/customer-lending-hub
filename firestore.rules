@@ -1,0 +1,145 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// - Collection /firms/{firmId}: ownerId (string, immutable, == auth.uid, <= 128), name (string, 1..200), created_at (string, immutable, 1..64)
+// - Collection /customers/{customerId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), name (string, 1..200), phone (string|null, <= 300), address (string|null, <= 300), created_at (string, immutable, 1..64)
+// - Collection /loans/{loanId}: ownerId (string, immutable, == auth.uid, <= 128), customer_id (string, immutable, <= 128, refs /customers/{customerId}), principal (number, > 0 && <= 1e12), annual_rate (number, >= 0 && <= 1000), months (int, 1..1200), start_date (string, YYYY-MM-DD), created_at (string, immutable, 1..64)
+// - Collection /repayments/{repaymentId}: ownerId (string, immutable, == auth.uid, <= 128), loan_id (string, immutable, <= 128, refs /loans/{loanId}), amount (number, > 0 && <= 1e12), paid_on (string, YYYY-MM-DD), note (string|null, <= 300), created_at (string, immutable, 1..64)
+//
+// Access Matrix:
+// - /firms/{firmId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidFirm; update: ownerId == request.auth.uid && isValidFirm && immutable(ownerId, created_at)
+// - /customers/{customerId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidCustomer && parent firm owned by auth.uid; update: ownerId == request.auth.uid && isValidCustomer && immutable(ownerId, firm_id, created_at)
+// - /loans/{loanId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidLoan && parent customer owned by auth.uid; update: ownerId == request.auth.uid && isValidLoan && immutable(ownerId, customer_id, created_at)
+// - /repayments/{repaymentId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidRepayment && parent loan owned by auth.uid; update: ownerId == request.auth.uid && isValidRepayment && immutable(ownerId, loan_id, created_at)
+// - All other paths: denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && resource.data.ownerId == request.auth.uid;
+    }
+
+    function isNewDocOwner() {
+      return isAuthenticated() && request.resource.data.ownerId == request.auth.uid;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidId(value) {
+      return value is string && value.size() >= 1 && value.size() <= 128;
+    }
+
+    function isValidIsoDate(value) {
+      return value is string && value.size() == 10 && value.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    }
+
+    function isValidTimestampString(value) {
+      return value is string && value.size() >= 1 && value.size() <= 64;
+    }
+
+    function isNullableString(value, maxLen) {
+      return value == null || (value is string && value.size() <= maxLen);
+    }
+
+    function isValidFirm(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'created_at'])
+        && data.keys().hasOnly(['ownerId', 'name', 'created_at'])
+        && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && isValidTimestampString(data.created_at);
+    }
+
+    function isValidCustomer(data) {
+      return data.keys().hasAll(['ownerId', 'firm_id', 'name', 'phone', 'address', 'created_at'])
+        && data.keys().hasOnly(['ownerId', 'firm_id', 'name', 'phone', 'address', 'created_at'])
+        && isValidId(data.ownerId)
+        && isValidId(data.firm_id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && isNullableString(data.phone, 300)
+        && isNullableString(data.address, 300)
+        && isValidTimestampString(data.created_at);
+    }
+
+    function isValidLoan(data) {
+      return data.keys().hasAll(['ownerId', 'customer_id', 'principal', 'annual_rate', 'months', 'start_date', 'created_at'])
+        && data.keys().hasOnly(['ownerId', 'customer_id', 'principal', 'annual_rate', 'months', 'start_date', 'created_at'])
+        && isValidId(data.ownerId)
+        && isValidId(data.customer_id)
+        && data.principal is number && data.principal > 0 && data.principal <= 1000000000000
+        && data.annual_rate is number && data.annual_rate >= 0 && data.annual_rate <= 1000
+        && data.months is int && data.months >= 1 && data.months <= 1200
+        && isValidIsoDate(data.start_date)
+        && isValidTimestampString(data.created_at);
+    }
+
+    function isValidRepayment(data) {
+      return data.keys().hasAll(['ownerId', 'loan_id', 'amount', 'paid_on', 'note', 'created_at'])
+        && data.keys().hasOnly(['ownerId', 'loan_id', 'amount', 'paid_on', 'note', 'created_at'])
+        && isValidId(data.ownerId)
+        && isValidId(data.loan_id)
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000000
+        && isValidIsoDate(data.paid_on)
+        && isNullableString(data.note, 300)
+        && isValidTimestampString(data.created_at);
+    }
+
+    function ownsFirmAfter(firmId) {
+      return existsAfter(/databases/$(database)/documents/firms/$(firmId))
+        && getAfter(/databases/$(database)/documents/firms/$(firmId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsCustomerAfter(customerId) {
+      return existsAfter(/databases/$(database)/documents/customers/$(customerId))
+        && getAfter(/databases/$(database)/documents/customers/$(customerId)).data.ownerId == request.auth.uid;
+    }
+
+    function ownsLoanAfter(loanId) {
+      return existsAfter(/databases/$(database)/documents/loans/$(loanId))
+        && getAfter(/databases/$(database)/documents/loans/$(loanId)).data.ownerId == request.auth.uid;
+    }
+
+    match /firms/{firmId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isNewDocOwner() && isValidFirm(request.resource.data);
+      allow update: if isDocOwner()
+        && isValidFirm(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'created_at']);
+    }
+
+    match /customers/{customerId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isNewDocOwner()
+        && isValidCustomer(request.resource.data)
+        && ownsFirmAfter(request.resource.data.firm_id);
+      allow update: if isDocOwner()
+        && isValidCustomer(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'firm_id', 'created_at']);
+    }
+
+    match /loans/{loanId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isNewDocOwner()
+        && isValidLoan(request.resource.data)
+        && ownsCustomerAfter(request.resource.data.customer_id);
+      allow update: if isDocOwner()
+        && isValidLoan(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'customer_id', 'created_at']);
+    }
+
+    match /repayments/{repaymentId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isNewDocOwner()
+        && isValidRepayment(request.resource.data)
+        && ownsLoanAfter(request.resource.data.loan_id);
+      allow update: if isDocOwner()
+        && isValidRepayment(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'loan_id', 'created_at']);
+    }
+  }
+}
