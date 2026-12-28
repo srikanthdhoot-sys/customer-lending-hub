@@ -89,7 +89,7 @@ export function CloudAuthBar({
               </span>
               <div className="min-w-0">
                 <p className="truncate text-xs font-semibold text-foreground sm:text-sm">
-                  Local device mode
+                  Local mode
                 </p>
                 <p className="truncate text-[11px] leading-tight text-muted-foreground">
                   {isAndroidApp ? "Sign in to sync across devices" : "Not synced to cloud"}

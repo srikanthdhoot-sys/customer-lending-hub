@@ -1003,7 +1003,7 @@ function Dashboard() {
           </div>
         </div>
 
-        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {STATUS_FILTERS.map((f) => {
             const on = filter === f;
             return (
@@ -1011,10 +1011,10 @@ function Dashboard() {
                 key={f}
                 onClick={() => setFilter(f)}
                 aria-pressed={on}
-                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors sm:px-3 sm:py-1.5 sm:text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}
               >
                 {f}
-                <span className={`ml-1.5 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>
+                <span className={`ml-1 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>
                   {counts[f]}
                 </span>
               </button>
@@ -1247,7 +1247,10 @@ function Dashboard() {
               <tbody>
                 {rows.length === 0 && (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                    <td
+                      colSpan={8}
+                      className="px-4 py-8 text-left text-muted-foreground sm:py-10 sm:text-center"
+                    >
                       {search.trim()
                         ? `No customers match “${search.trim()}”.`
                         : filter === "All"
