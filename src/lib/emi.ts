@@ -30,3 +30,105 @@ export function loanSummary(
   const overdue = Math.max(0, emi * due - paid);
   return { emi, total, paid, balance: Math.max(0, total - paid), overdue };
 }
+
+function addMonthsClampedLocal(isoDate: string, monthsToAdd: number): string {
+  const parts = isoDate.split("-").map(Number);
+  const y = parts[0] ?? 1970;
+  const m = (parts[1] ?? 1) - 1;
+  const d = parts[2] ?? 1;
+  const totalMonths = m + monthsToAdd;
+  const targetYear = y + Math.floor(totalMonths / 12);
+  const targetMonth = ((totalMonths % 12) + 12) % 12;
+  const maxDay = new Date(targetYear, targetMonth + 1, 0).getDate();
+  const targetDay = Math.min(d, maxDay);
+  return `${targetYear}-${String(targetMonth + 1).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+/** Calendar-day difference from local `today` midnight to an ISO YYYY-MM-DD date. */
+export function daysUntilDue(dueDate: string, today: Date = new Date()): number {
+  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const parts = dueDate.split("-").map(Number);
+  const target = new Date(parts[0] ?? 1970, (parts[1] ?? 1) - 1, parts[2] ?? 1);
+  return Math.round((target.getTime() - start.getTime()) / 86_400_000);
+}
+
+/**
+ * Next unpaid EMI due date (YYYY-MM-DD), using month-end clamping.
+ * Returns null if the loan is fully paid or has invalid terms.
+ */
+export function nextDueDate(
+  loan: { principal: number; annual_rate: number; months: number; start_date: string },
+  paid: number,
+): string | null {
+  const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
+  if (emi <= 0 || loan.months <= 0) return null;
+  const total = emi * loan.months;
+  if (paid >= total - 0.01) return null;
+  const installmentsCovered = Math.floor((Math.max(0, paid) + 0.01) / emi);
+  const nextIndex = installmentsCovered + 1;
+  if (nextIndex > loan.months) return null;
+  return addMonthsClampedLocal(loan.start_date, nextIndex);
+}
+
+/** True when a running, non-overdue loan has its next EMI due within `windowDays` (inclusive). */
+export function isDueSoon(
+  loan: { principal: number; annual_rate: number; months: number; start_date: string },
+  paid: number,
+  today: Date = new Date(),
+  windowDays = 7,
+): boolean {
+  const s = loanSummary(loan, paid, today);
+  if (s.balance <= 0.01 || s.overdue > 0.01) return false;
+  const due = nextDueDate(loan, paid);
+  if (!due) return false;
+  const days = daysUntilDue(due, today);
+  return days >= 0 && days <= windowDays;
+}
+
+/** Proportional flat simple-interest split for an amount against a loan's terms. */
+export function splitAmountByLoan(
+  loan: { principal: number; annual_rate: number; months: number },
+  amount: number,
+): { principal: number; interest: number } {
+  const safeAmount = Math.max(0, amount);
+  const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
+  const total = emi * loan.months;
+  if (total <= 0 || safeAmount <= 0) return { principal: 0, interest: 0 };
+  const principalPart = safeAmount * (Math.max(0, loan.principal) / total);
+  return { principal: principalPart, interest: Math.max(0, safeAmount - principalPart) };
+}
+
+/**
+ * Flat simple-interest split of total payable, amount paid, and remaining balance
+ * into Principal and Interest components.
+ */
+export function splitPrincipalInterest(
+  principal: number,
+  annualRate: number,
+  months: number,
+  paid: number,
+): {
+  totalPrincipal: number;
+  totalInterest: number;
+  paidPrincipal: number;
+  paidInterest: number;
+  balancePrincipal: number;
+  balanceInterest: number;
+} {
+  const safePrincipal = Math.max(0, principal);
+  const emi = calcEmi(safePrincipal, annualRate, months);
+  const total = emi * months;
+  const totalInterest = Math.max(0, total - safePrincipal);
+  const effectivePaid = Math.min(Math.max(0, paid), total);
+  const principalShare = total > 0 ? safePrincipal / total : 0;
+  const paidPrincipal = Math.min(safePrincipal, effectivePaid * principalShare);
+  const paidInterest = Math.min(totalInterest, Math.max(0, effectivePaid - paidPrincipal));
+  return {
+    totalPrincipal: safePrincipal,
+    totalInterest,
+    paidPrincipal,
+    paidInterest,
+    balancePrincipal: Math.max(0, safePrincipal - paidPrincipal),
+    balanceInterest: Math.max(0, totalInterest - paidInterest),
+  };
+}

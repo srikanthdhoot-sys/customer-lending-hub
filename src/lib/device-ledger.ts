@@ -356,9 +356,10 @@ export async function addRepayment({
 }: {
   data: z.input<typeof paymentInput>;
   firm_id?: string;
-}) {
+}): Promise<{ ok: true; id: string }> {
   const input = paymentInput.parse(data);
-  return change((ledger) => {
+  const id = crypto.randomUUID();
+  await change((ledger) => {
     checkFirm(ledger, firm_id);
     if (
       !ledger.loans.some(
@@ -372,9 +373,99 @@ export async function addRepayment({
     ledger.repayments.push({
       ...input,
       note: input.note || null,
-      id: crypto.randomUUID(),
+      id,
       created_at: new Date().toISOString(),
     });
+  });
+  return { ok: true, id };
+}
+
+export async function updateCustomer({
+  id,
+  data,
+  firm_id,
+}: {
+  id: string;
+  data: z.input<typeof customerInput>;
+  firm_id?: string;
+}): Promise<{ ok: true }> {
+  const input = customerInput.parse(data);
+  return change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const idx = ledger.customers.findIndex(
+      (c) => c.id === id && (!ledger.firms.length || c.firm_id === firm_id),
+    );
+    if (idx === -1) throw new Error("Customer not found");
+    const existing = ledger.customers[idx]!;
+    ledger.customers[idx] = {
+      ...existing,
+      name: input.name,
+      phone: input.phone || null,
+      address: input.address || null,
+    };
+  });
+}
+
+export async function deleteRepayment({
+  id,
+  firm_id,
+}: {
+  id: string;
+  firm_id?: string;
+}): Promise<{ ok: true }> {
+  return change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const idx = ledger.repayments.findIndex((p) => {
+      if (p.id !== id) return false;
+      if (!ledger.firms.length) return true;
+      const loan = ledger.loans.find((l) => l.id === p.loan_id);
+      return Boolean(
+        loan && ledger.customers.some((c) => c.id === loan.customer_id && c.firm_id === firm_id),
+      );
+    });
+    if (idx === -1) throw new Error("Payment not found");
+    ledger.repayments.splice(idx, 1);
+  });
+}
+
+export async function deleteLoan({
+  id,
+  firm_id,
+}: {
+  id: string;
+  firm_id?: string;
+}): Promise<{ ok: true }> {
+  return change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const idx = ledger.loans.findIndex(
+      (l) =>
+        l.id === id &&
+        (!ledger.firms.length ||
+          ledger.customers.some((c) => c.id === l.customer_id && c.firm_id === firm_id)),
+    );
+    if (idx === -1) throw new Error("Loan not found");
+    ledger.loans.splice(idx, 1);
+    ledger.repayments = ledger.repayments.filter((p) => p.loan_id !== id);
+  });
+}
+
+export async function deleteCustomer({
+  id,
+  firm_id,
+}: {
+  id: string;
+  firm_id?: string;
+}): Promise<{ ok: true }> {
+  return change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const idx = ledger.customers.findIndex(
+      (c) => c.id === id && (!ledger.firms.length || c.firm_id === firm_id),
+    );
+    if (idx === -1) throw new Error("Customer not found");
+    const loanIds = new Set(ledger.loans.filter((l) => l.customer_id === id).map((l) => l.id));
+    ledger.customers.splice(idx, 1);
+    ledger.loans = ledger.loans.filter((l) => l.customer_id !== id);
+    ledger.repayments = ledger.repayments.filter((p) => !loanIds.has(p.loan_id));
   });
 }
 

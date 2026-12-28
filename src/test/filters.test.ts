@@ -61,6 +61,47 @@ describe("statusesByCustomer", () => {
     ];
     expect(statusesByCustomer(two, both, pays).get("c5")).toBe("Active");
   });
+  it("marks a loan with an EMI due within 7 days as Due soon", () => {
+    const dueSoonCust = [{ id: "c6" }];
+    const dueSoonLoan = [
+      {
+        id: "l6",
+        customer_id: "c6",
+        principal: 12000,
+        annual_rate: 0,
+        months: 12,
+        start_date: "2026-03-18",
+      },
+    ];
+    expect(statusesByCustomer(dueSoonCust, dueSoonLoan, [], new Date(2026, 3, 12)).get("c6")).toBe(
+      "Due soon",
+    );
+    expect(statusesByCustomer(dueSoonCust, dueSoonLoan, [], new Date(2026, 3, 10)).get("c6")).toBe(
+      "Active",
+    );
+  });
+  it("prioritizes Overdue over Due soon when a customer has both", () => {
+    const cust = [{ id: "c7" }];
+    const mixed = [
+      {
+        id: "l7a",
+        customer_id: "c7",
+        principal: 12000,
+        annual_rate: 0,
+        months: 12,
+        start_date: "2026-01-01",
+      },
+      {
+        id: "l7b",
+        customer_id: "c7",
+        principal: 12000,
+        annual_rate: 0,
+        months: 12,
+        start_date: "2026-03-18",
+      },
+    ];
+    expect(statusesByCustomer(cust, mixed, [], new Date(2026, 3, 12)).get("c7")).toBe("Overdue");
+  });
 });
 
 describe("statusCounts", () => {
@@ -68,13 +109,21 @@ describe("statusCounts", () => {
     expect(statusCounts(statusesByCustomer(customers, loans, pays))).toEqual({
       All: 4,
       Active: 1,
+      "Due soon": 0,
       Overdue: 1,
       Closed: 1,
       "No loan": 1,
     });
   });
-  it("offers exactly the four groups plus All", () => {
-    expect([...STATUS_FILTERS]).toEqual(["All", "Active", "Overdue", "Closed", "No loan"]);
+  it("offers exactly the five groups plus All", () => {
+    expect([...STATUS_FILTERS]).toEqual([
+      "All",
+      "Active",
+      "Due soon",
+      "Overdue",
+      "Closed",
+      "No loan",
+    ]);
   });
 });
 

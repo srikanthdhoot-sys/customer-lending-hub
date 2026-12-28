@@ -6,10 +6,14 @@ import {
   addRepayment,
   backupBlob,
   convertLegacyLedger,
+  deleteCustomer,
+  deleteLoan,
+  deleteRepayment,
   getLedger,
   LEGACY_PASSWORD_REQUIRED,
   restoreBackup,
   setupFirms,
+  updateCustomer,
 } from "@/lib/device-ledger";
 import { emptyLedger, ledgerForFirm } from "@/lib/device-schema";
 
@@ -232,5 +236,86 @@ describe("Device ledger without login", () => {
       restoreBackup({ size: value.length, text: async () => value } as File),
     ).rejects.toThrow("cannot be assigned automatically");
     expect(stored).toBe(original);
+  });
+  it("edits a customer and supports firm-scoped undo/delete with cascades", async () => {
+    await setupFirms(["RF", "RFC", "ALF"], 0);
+    const firms = (await getLedger()).firms;
+    const rf = firms[0]!;
+    const rfc = firms[1]!;
+    await addCustomer({
+      firm_id: rf.id,
+      data: { name: "Asha", phone: "9876543210", address: "Old" },
+    });
+    const cust = (await getLedger()).customers[0]!;
+
+    await expect(
+      updateCustomer({
+        firm_id: rfc.id,
+        id: cust.id,
+        data: { name: "Hack", phone: "", address: "" },
+      }),
+    ).rejects.toThrow("Customer not found");
+
+    await updateCustomer({
+      firm_id: rf.id,
+      id: cust.id,
+      data: { name: "Asha Devi", phone: "9999988888", address: "Main Rd" },
+    });
+    expect((await getLedger()).customers[0]).toMatchObject({
+      name: "Asha Devi",
+      phone: "9999988888",
+      address: "Main Rd",
+    });
+
+    await addLoan({
+      firm_id: rf.id,
+      data: {
+        customer_id: cust.id,
+        principal: 10000,
+        annual_rate: 12,
+        months: 10,
+        start_date: "2026-01-01",
+      },
+    });
+    const loan = (await getLedger()).loans[0]!;
+    const pay1 = await addRepayment({
+      firm_id: rf.id,
+      data: { loan_id: loan.id, amount: 1100, paid_on: "2026-02-01", note: "First" },
+    });
+    await addRepayment({
+      firm_id: rf.id,
+      data: { loan_id: loan.id, amount: 1100, paid_on: "2026-03-01", note: "Second" },
+    });
+
+    await expect(deleteRepayment({ firm_id: rfc.id, id: pay1.id })).rejects.toThrow(
+      "Payment not found",
+    );
+    await deleteRepayment({ firm_id: rf.id, id: pay1.id });
+    expect((await getLedger()).repayments).toHaveLength(1);
+
+    await deleteLoan({ firm_id: rf.id, id: loan.id });
+    expect((await getLedger()).loans).toHaveLength(0);
+    expect((await getLedger()).repayments).toHaveLength(0);
+
+    await addLoan({
+      firm_id: rf.id,
+      data: {
+        customer_id: cust.id,
+        principal: 5000,
+        annual_rate: 0,
+        months: 5,
+        start_date: "2026-04-01",
+      },
+    });
+    const loan2 = (await getLedger()).loans[0]!;
+    await addRepayment({
+      firm_id: rf.id,
+      data: { loan_id: loan2.id, amount: 1000, paid_on: "2026-05-01", note: "" },
+    });
+    await deleteCustomer({ firm_id: rf.id, id: cust.id });
+    const after = await getLedger();
+    expect(after.customers).toHaveLength(0);
+    expect(after.loans).toHaveLength(0);
+    expect(after.repayments).toHaveLength(0);
   });
 });

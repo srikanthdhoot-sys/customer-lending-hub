@@ -1,7 +1,14 @@
-import { loanSummary } from "./emi";
+import { isDueSoon, loanSummary } from "./emi";
 import { customerStatus, loanStatus } from "./statement";
 
-export const STATUS_FILTERS = ["All", "Active", "Overdue", "Closed", "No loan"] as const;
+export const STATUS_FILTERS = [
+  "All",
+  "Active",
+  "Due soon",
+  "Overdue",
+  "Closed",
+  "No loan",
+] as const;
 export type StatusFilter = (typeof STATUS_FILTERS)[number];
 
 type Cust = { id: string };
@@ -15,23 +22,41 @@ type Ln = {
 };
 type Py = { loan_id: string; amount: number };
 
-/** Every customer's overall status, keyed by customer id: No loan / Overdue / Closed / Active. */
+/** Status for a single loan: Closed / Overdue / Due soon / Active. */
+export function loanBucketStatus(
+  loan: { principal: number; annual_rate: number; months: number; start_date: string },
+  paid: number,
+  today: Date = new Date(),
+): "Closed" | "Overdue" | "Due soon" | "Active" {
+  const s = loanSummary(loan, paid, today);
+  const base = loanStatus(s);
+  if (base === "Closed" || base === "Overdue") return base;
+  return isDueSoon(loan, paid, today) ? "Due soon" : "Active";
+}
+
+/** Every customer's overall status, keyed by customer id: No loan / Overdue / Due soon / Closed / Active. */
 export function statusesByCustomer(
   customers: Cust[],
   loans: Ln[],
   pays: Py[],
+  today: Date = new Date(),
 ): Map<string, string> {
   const perLoan = loans.map((loan) => {
     const paid = pays
       .filter((p) => p.loan_id === loan.id)
       .reduce((t, p) => t + Number(p.amount), 0);
-    return { customer_id: loan.customer_id, status: loanStatus(loanSummary(loan, paid)) };
+    return {
+      customer_id: loan.customer_id,
+      status: loanBucketStatus(loan, paid, today),
+    };
   });
   return new Map(
-    customers.map((c) => [
-      c.id,
-      customerStatus(perLoan.filter((l) => l.customer_id === c.id).map((l) => l.status)),
-    ]),
+    customers.map((c) => {
+      const mine = perLoan.filter((l) => l.customer_id === c.id).map((l) => l.status);
+      if (mine.some((s) => s === "Overdue")) return [c.id, "Overdue"];
+      if (mine.some((s) => s === "Due soon")) return [c.id, "Due soon"];
+      return [c.id, customerStatus(mine)];
+    }),
   );
 }
 
@@ -40,12 +65,14 @@ export function statusCounts(statuses: Map<string, string>): Record<StatusFilter
   const counts: Record<StatusFilter, number> = {
     All: statuses.size,
     Active: 0,
+    "Due soon": 0,
     Overdue: 0,
     Closed: 0,
     "No loan": 0,
   };
   for (const s of statuses.values())
-    if (s === "Active" || s === "Overdue" || s === "Closed" || s === "No loan") counts[s] += 1;
+    if (s === "Active" || s === "Due soon" || s === "Overdue" || s === "Closed" || s === "No loan")
+      counts[s] += 1;
   return counts;
 }
 

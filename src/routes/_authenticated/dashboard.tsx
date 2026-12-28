@@ -10,17 +10,33 @@ import {
   AlertTriangle,
   ArrowDownLeft,
   BarChart3,
+  Building2,
+  CheckCircle2,
   Clock,
   Download,
   FileSpreadsheet,
+  History,
+  MessageCircle,
+  Pencil,
+  Phone,
   Plus,
   Search,
+  Trash2,
+  Undo2,
   Upload,
   Users,
   Wallet,
 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { useState } from "react";
+import { AllFirmsSummary } from "@/components/all-firms-summary";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import {
+  CustomerCardList,
+  LoanFreeCustomerCards,
+  statusBadgeClass,
+  type LoanCardRow,
+} from "@/components/customer-card-list";
+import { callHref, whatsappReceiptUrl, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
 import {
@@ -29,9 +45,13 @@ import {
   addLoanRecord as addLoan,
   addRepaymentRecord as addRepayment,
   backupActiveBlob as backupBlob,
+  deleteCustomerRecord as deleteCustomer,
+  deleteLoanRecord as deleteLoan,
+  deleteRepaymentRecord as deleteRepayment,
   getActiveLedger as getLedger,
   restoreActiveBackup as restoreBackup,
   setupFirmRecords as setupFirms,
+  updateCustomerRecord as updateCustomer,
 } from "@/lib/ledger-store";
 import {
   buildCustomerImportPreview,
@@ -41,9 +61,10 @@ import {
   type ExistingLoanRef,
 } from "@/lib/customer-import";
 import { downloadBackup } from "@/lib/device-backup";
-import { ledgerForFirm } from "@/lib/device-schema";
-import { inr, loanSummary } from "@/lib/emi";
+import { ledgerForFirm, type DeviceLedger } from "@/lib/device-schema";
+import { inr, loanSummary, nextDueDate, splitPrincipalInterest } from "@/lib/emi";
 import {
+  loanBucketStatus,
   matchesQuery,
   SORT_FIELDS,
   SORT_LABELS,
@@ -576,6 +597,18 @@ function CustomerImportPanel({
   );
 }
 
+type DeviceCustomer = DeviceLedger["customers"][number];
+type LastPaymentNotice = {
+  id: string;
+  loanId: string;
+  customerName: string;
+  phone: string | null;
+  amount: number;
+  paidOn: string;
+  balanceAfter: number;
+  note: string;
+};
+
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
   const { user } = useFirebaseAuth();
@@ -589,14 +622,39 @@ function Dashboard() {
   const [backupBusy, setBackupBusy] = useState(false);
   const [restored, setRestored] = useState(false);
   const [importNotice, setImportNotice] = useState("");
+  const [lastPayment, setLastPayment] = useState<LastPaymentNotice | null>(null);
   const [panel, setPanel] = useState<"" | "customer" | "loan" | "import">("");
+  const [showAllFirms, setShowAllFirms] = useState(false);
   const [payFor, setPayFor] = useState<string | null>(null);
+  const [payPreset, setPayPreset] = useState<{ amount: number; note: string } | null>(null);
+  const [editingCustomer, setEditingCustomer] = useState<DeviceCustomer | null>(null);
+  const [confirmDeleteCustomer, setConfirmDeleteCustomer] = useState(false);
+  const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [confirmDeleteLoan, setConfirmDeleteLoan] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("All");
   const [loanFor, setLoanFor] = useState("");
   const [sort, setSort] = useState<SortField>("name");
   const [dir, setDir] = useState<SortDir>("asc");
   const [selectedFirm, setSelectedFirm] = useState("");
+
+  function resetPanels() {
+    setPanel("");
+    setPayFor(null);
+    setPayPreset(null);
+    setEditingCustomer(null);
+    setConfirmDeleteCustomer(false);
+    setHistoryFor(null);
+    setConfirmDeleteLoan(null);
+  }
+
+  function switchFirm(firmId: string) {
+    setSelectedFirm(firmId);
+    resetPanels();
+    setLoanFor("");
+    setImportNotice("");
+    setLastPayment(null);
+  }
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
@@ -605,8 +663,7 @@ function Dashboard() {
     },
     onSuccess: () => {
       setBackup(null);
-      setPanel("");
-      setPayFor(null);
+      resetPanels();
       void refresh();
     },
   });
@@ -635,13 +692,21 @@ function Dashboard() {
     const paid = firmData.repayments
       .filter((p) => p.loan_id === loan.id)
       .reduce((s, p) => s + Number(p.amount), 0);
-    return {
-      loan,
-      s: loanSummary(
-        { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) },
-        paid,
-      ),
+    const normalized = {
+      ...loan,
+      principal: Number(loan.principal),
+      annual_rate: Number(loan.annual_rate),
     };
+    const s = loanSummary(normalized, paid);
+    const split = splitPrincipalInterest(
+      normalized.principal,
+      normalized.annual_rate,
+      normalized.months,
+      paid,
+    );
+    const loanStatusValue = loanBucketStatus(normalized, paid);
+    const nextDue = nextDueDate(normalized, paid);
+    return { loan, s, split, status: loanStatusValue, nextDue };
   });
 
   const rows = sortRows(
@@ -649,13 +714,33 @@ function Dashboard() {
       const c = byId.get(r.loan.customer_id);
       return c &&
         matchesQuery(c, q) &&
-        (filter === "All" || status.get(r.loan.customer_id) === filter)
-        ? [{ loan: r.loan, s: r.s, name: c.name, balance: r.s.balance, overdue: r.s.overdue }]
+        (filter === "All" || status.get(r.loan.customer_id) === filter || r.status === filter)
+        ? [
+            {
+              loan: r.loan,
+              s: r.s,
+              split: r.split,
+              status: r.status,
+              nextDue: r.nextDue,
+              customer: c,
+              name: c.name,
+              balance: r.s.balance,
+              overdue: r.s.overdue,
+            },
+          ]
         : [];
     }),
     sort,
     dir,
   );
+
+  const cardRows: LoanCardRow[] = rows.map((r) => ({
+    loan: r.loan,
+    customer: r.customer,
+    status: r.status,
+    nextDue: r.nextDue,
+    summary: r.s,
+  }));
 
   const loanFree = sortRows(
     firmData.customers
@@ -671,9 +756,81 @@ function Dashboard() {
       balance: t.balance + r.s.balance,
       overdue: t.overdue + r.s.overdue,
       collected: t.collected + r.s.paid,
+      collectedPrincipal: t.collectedPrincipal + r.split.paidPrincipal,
+      collectedInterest: t.collectedInterest + r.split.paidInterest,
+      balancePrincipal: t.balancePrincipal + r.split.balancePrincipal,
+      balanceInterest: t.balanceInterest + r.split.balanceInterest,
     }),
-    { lent: 0, balance: 0, overdue: 0, collected: 0 },
+    {
+      lent: 0,
+      balance: 0,
+      overdue: 0,
+      collected: 0,
+      collectedPrincipal: 0,
+      collectedInterest: 0,
+      balancePrincipal: 0,
+      balanceInterest: 0,
+    },
   );
+
+  const activePayLoan = payFor ? (all.find((r) => r.loan.id === payFor) ?? null) : null;
+  const activeHistoryLoan = historyFor ? (all.find((r) => r.loan.id === historyFor) ?? null) : null;
+  const activeHistoryPayments = activeHistoryLoan
+    ? firmData.repayments
+        .filter((p) => p.loan_id === activeHistoryLoan.loan.id)
+        .sort(
+          (a, b) => b.paid_on.localeCompare(a.paid_on) || b.created_at.localeCompare(a.created_at),
+        )
+    : [];
+
+  function openPay(loanId: string, preset?: { amount: number; note: string }) {
+    setHistoryFor(null);
+    setEditingCustomer(null);
+    setConfirmDeleteCustomer(false);
+    setConfirmDeleteLoan(null);
+    setPanel("");
+    setPayFor(loanId);
+    setPayPreset(preset ?? null);
+  }
+
+  function openEdit(customer: DeviceCustomer) {
+    setPayFor(null);
+    setPayPreset(null);
+    setHistoryFor(null);
+    setConfirmDeleteLoan(null);
+    setPanel("");
+    setConfirmDeleteCustomer(false);
+    setEditingCustomer(customer);
+  }
+
+  function openHistory(loanId: string) {
+    setPayFor(null);
+    setPayPreset(null);
+    setEditingCustomer(null);
+    setConfirmDeleteCustomer(false);
+    setPanel("");
+    setConfirmDeleteLoan(null);
+    setHistoryFor((cur) => (cur === loanId ? null : loanId));
+  }
+
+  const triggerExportStatement = (loan: DeviceLedger["loans"][number]) => {
+    void exportStatement(
+      custName(loan.customer_id),
+      {
+        ...loan,
+        principal: Number(loan.principal),
+        annual_rate: Number(loan.annual_rate),
+      },
+      firmData.repayments
+        .filter((p) => p.loan_id === loan.id)
+        .map((p) => ({
+          amount: Number(p.amount),
+          paid_on: p.paid_on,
+          note: p.note,
+        })),
+      firm.name,
+    );
+  };
 
   function form(e: React.FormEvent<HTMLFormElement>) {
     const f = new FormData(e.currentTarget);
@@ -695,13 +852,7 @@ function Dashboard() {
             <select
               aria-label="Firm"
               value={firm.id}
-              onChange={(e) => {
-                setSelectedFirm(e.target.value);
-                setPanel("");
-                setPayFor(null);
-                setLoanFor("");
-                setImportNotice("");
-              }}
+              onChange={(e) => switchFirm(e.target.value)}
               className="rounded-lg border border-primary-foreground/30 bg-primary-foreground/10 px-3 py-1.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
             >
               {data.firms.map((f) => (
@@ -849,26 +1000,35 @@ function Dashboard() {
 
         <section className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
           {[
-            { label: "Total lent", value: totals.lent, icon: Wallet, tone: "neutral" as const },
+            {
+              label: "Total lent",
+              value: totals.lent,
+              sub: "",
+              icon: Wallet,
+              tone: "neutral" as const,
+            },
             {
               label: "Collected",
               value: totals.collected,
+              sub: `P ${inr(totals.collectedPrincipal)} · I ${inr(totals.collectedInterest)}`,
               icon: ArrowDownLeft,
               tone: "good" as const,
             },
             {
               label: "Outstanding",
               value: totals.balance,
+              sub: `P ${inr(totals.balancePrincipal)} · I ${inr(totals.balanceInterest)}`,
               icon: Clock,
               tone: "neutral" as const,
             },
             {
               label: "Overdue now",
               value: totals.overdue,
+              sub: counts["Due soon"] > 0 ? `${counts["Due soon"]} due in 7 days` : "",
               icon: AlertTriangle,
               tone: totals.overdue > 0 ? ("warn" as const) : ("calm" as const),
             },
-          ].map(({ label, value, icon: Icon, tone }) => (
+          ].map(({ label, value, sub, icon: Icon, tone }) => (
             <div
               key={label}
               className={`rounded-2xl border p-3.5 shadow-sm sm:p-4 ${
@@ -900,16 +1060,47 @@ function Dashboard() {
               >
                 {inr(Number(value))}
               </p>
+              {sub && (
+                <p className="mt-0.5 text-[10px] tabular-nums text-muted-foreground sm:text-[11px]">
+                  {sub}
+                </p>
+              )}
             </div>
           ))}
         </section>
 
+        {showAllFirms && (
+          <AllFirmsSummary
+            data={data}
+            activeFirmId={firm.id}
+            onSelectFirm={(id) => {
+              switchFirm(id);
+              setShowAllFirms(false);
+            }}
+          />
+        )}
+
         <div className="space-y-3 pt-1">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg sm:text-xl">{firm.name} customers and loans</h2>
-            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
-              {counts.All} total
-            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-expanded={showAllFirms}
+                onClick={() => setShowAllFirms((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                  showAllFirms
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-input bg-card hover:bg-muted"
+                }`}
+              >
+                <Building2 className="h-3 w-3" />
+                {showAllFirms ? "Hide all firms" : "All firms"}
+              </button>
+              <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+                {counts.All} total
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
@@ -1189,7 +1380,404 @@ function Dashboard() {
           </form>
         )}
         {run.isError && (
-          <p className="mt-2 text-sm text-destructive">Could not save. Please try again.</p>
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {run.error instanceof Error ? run.error.message : "Could not save. Please try again."}
+          </p>
+        )}
+
+        {lastPayment && (
+          <div
+            role="status"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm"
+          >
+            <div className="min-w-0">
+              <p className="font-medium">
+                Saved {inr(lastPayment.amount)} from {lastPayment.customerName} on{" "}
+                {lastPayment.paidOn}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Remaining balance:{" "}
+                {lastPayment.balanceAfter <= 0 ? "₹0 (Closed)" : inr(lastPayment.balanceAfter)}
+                {lastPayment.note ? ` · ${lastPayment.note}` : ""}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {whatsappReceiptUrl({
+                phone: lastPayment.phone,
+                firmName: firm.name,
+                customerName: lastPayment.customerName,
+                amount: lastPayment.amount,
+                paidOn: lastPayment.paidOn,
+                balance: lastPayment.balanceAfter,
+                note: lastPayment.note,
+              }) && (
+                <a
+                  href={whatsappReceiptUrl({
+                    phone: lastPayment.phone,
+                    firmName: firm.name,
+                    customerName: lastPayment.customerName,
+                    amount: lastPayment.amount,
+                    paidOn: lastPayment.paidOn,
+                    balance: lastPayment.balanceAfter,
+                    note: lastPayment.note,
+                  })!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  WhatsApp receipt
+                </a>
+              )}
+              <button
+                type="button"
+                disabled={run.isPending}
+                onClick={() => {
+                  const undoId = lastPayment.id;
+                  run.mutate(async () => {
+                    await deleteRepayment({ firm_id: firm.id, id: undoId });
+                    setLastPayment(null);
+                  });
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastPayment(null)}
+                className="text-xs text-muted-foreground underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {editingCustomer && (
+          <section className="rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg">Edit customer — {editingCustomer.name}</h3>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCustomer(null);
+                  setConfirmDeleteCustomer(false);
+                }}
+                className="text-xs text-muted-foreground underline"
+              >
+                Cancel
+              </button>
+            </div>
+            <form
+              key={editingCustomer.id}
+              className="mt-3 grid gap-3 md:grid-cols-3"
+              onSubmit={(e) => {
+                const g = form(e);
+                const id = editingCustomer.id;
+                run.mutate(() =>
+                  updateCustomer({
+                    firm_id: firm.id,
+                    id,
+                    data: { name: g("name"), phone: g("phone"), address: g("address") },
+                  }),
+                );
+              }}
+            >
+              <label className="text-sm">
+                Name
+                <input name="name" defaultValue={editingCustomer.name} required className={field} />
+              </label>
+              <label className="text-sm">
+                Phone
+                <input name="phone" defaultValue={editingCustomer.phone ?? ""} className={field} />
+              </label>
+              <label className="text-sm">
+                Address
+                <input
+                  name="address"
+                  defaultValue={editingCustomer.address ?? ""}
+                  className={field}
+                />
+              </label>
+              <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-3">
+                <button
+                  disabled={run.isPending}
+                  className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
+                >
+                  Save changes
+                </button>
+                {confirmDeleteCustomer ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-1.5 text-xs">
+                    <span className="text-destructive">
+                      Delete customer, all their loans &amp; payments?
+                    </span>
+                    <button
+                      type="button"
+                      disabled={run.isPending}
+                      onClick={() => {
+                        const id = editingCustomer.id;
+                        run.mutate(() => deleteCustomer({ firm_id: firm.id, id }));
+                      }}
+                      className="rounded-md bg-destructive px-2.5 py-1 font-medium text-destructive-foreground"
+                    >
+                      Yes, delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCustomer(false)}
+                      className="underline"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteCustomer(true)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/5"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete customer
+                  </button>
+                )}
+              </div>
+            </form>
+          </section>
+        )}
+
+        {activePayLoan && (
+          <section className="rounded-2xl border border-primary/30 bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg">
+                  {payPreset?.note === "Full settlement" ? "Settle loan" : "Record payment"} —{" "}
+                  {custName(activePayLoan.loan.customer_id)}
+                </h3>
+                <p className="text-xs text-muted-foreground">
+                  EMI {inr(activePayLoan.s.emi)} · Balance {inr(activePayLoan.s.balance)}
+                  {activePayLoan.s.overdue > 0 ? ` · Overdue ${inr(activePayLoan.s.overdue)}` : ""}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {activePayLoan.s.balance > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPayPreset({
+                        amount: Math.round(activePayLoan.s.balance),
+                        note: "Full settlement",
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Settle full balance ({inr(activePayLoan.s.balance)})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPayFor(null);
+                    setPayPreset(null);
+                  }}
+                  className="text-xs text-muted-foreground underline"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+            <form
+              key={`${activePayLoan.loan.id}:${payPreset?.amount ?? "emi"}:${payPreset?.note ?? ""}`}
+              className="mt-3 flex flex-wrap items-end gap-3"
+              onSubmit={(e) => {
+                const g = form(e);
+                const amount = Number(g("amount"));
+                const paidOn = g("date");
+                const note = g("note");
+                const cust = byId.get(activePayLoan.loan.customer_id);
+                const balanceAfter = Math.max(0, activePayLoan.s.balance - amount);
+                run.mutate(async () => {
+                  const res = await savePayment({
+                    firm_id: firm.id,
+                    data: { loan_id: activePayLoan.loan.id, amount, paid_on: paidOn, note },
+                  });
+                  setLastPayment({
+                    id: res.id,
+                    loanId: activePayLoan.loan.id,
+                    customerName: cust?.name ?? "Customer",
+                    phone: cust?.phone ?? null,
+                    amount,
+                    paidOn,
+                    balanceAfter,
+                    note,
+                  });
+                });
+              }}
+            >
+              <label className="min-w-0 flex-1 text-sm max-sm:basis-[45%]">
+                Amount (₹)
+                <input
+                  name="amount"
+                  type="number"
+                  min="1"
+                  required
+                  defaultValue={Math.round(payPreset?.amount ?? activePayLoan.s.emi)}
+                  className={field}
+                />
+              </label>
+              <label className="min-w-0 flex-1 text-sm max-sm:basis-[45%]">
+                Date
+                <input
+                  name="date"
+                  type="date"
+                  required
+                  defaultValue={new Date().toISOString().slice(0, 10)}
+                  className={field}
+                />
+              </label>
+              <label className="min-w-0 flex-[2] text-sm max-sm:basis-full">
+                Note
+                <input
+                  name="note"
+                  defaultValue={payPreset?.note ?? ""}
+                  placeholder="Receipt no. / UPI / Cash"
+                  className={field}
+                />
+              </label>
+              <button
+                disabled={run.isPending}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground max-sm:w-full disabled:opacity-50"
+              >
+                {payPreset?.note === "Full settlement" ? "Confirm settlement" : "Save payment"}
+              </button>
+            </form>
+          </section>
+        )}
+
+        {activeHistoryLoan && (
+          <section className="space-y-3 rounded-2xl border bg-card p-4 shadow-sm sm:p-5">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h3 className="font-display text-lg">
+                  Payment history — {custName(activeHistoryLoan.loan.customer_id)}
+                </h3>
+                <p className="text-xs text-muted-foreground tabular-nums">
+                  Principal {inr(activeHistoryLoan.split.totalPrincipal)} · Interest{" "}
+                  {inr(activeHistoryLoan.split.totalInterest)} · Paid{" "}
+                  {inr(activeHistoryLoan.s.paid)} (P {inr(activeHistoryLoan.split.paidPrincipal)} ·
+                  I {inr(activeHistoryLoan.split.paidInterest)}) · Balance{" "}
+                  {inr(activeHistoryLoan.s.balance)}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {confirmDeleteLoan === activeHistoryLoan.loan.id ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-1 text-xs">
+                    <span className="text-destructive">Delete loan &amp; all payments?</span>
+                    <button
+                      type="button"
+                      disabled={run.isPending}
+                      onClick={() => {
+                        const loanId = activeHistoryLoan.loan.id;
+                        run.mutate(() => deleteLoan({ firm_id: firm.id, id: loanId }));
+                      }}
+                      className="rounded bg-destructive px-2 py-0.5 font-medium text-destructive-foreground"
+                    >
+                      Yes, delete
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteLoan(null)}
+                      className="underline"
+                    >
+                      Keep
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteLoan(activeHistoryLoan.loan.id)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/5"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    Delete loan
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFor(null);
+                    setConfirmDeleteLoan(null);
+                  }}
+                  className="text-xs text-muted-foreground underline"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {activeHistoryPayments.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
+            ) : (
+              <ul className="divide-y rounded-xl border bg-background">
+                {activeHistoryPayments.map((p) => {
+                  const cust = byId.get(activeHistoryLoan.loan.customer_id);
+                  const receipt = whatsappReceiptUrl({
+                    phone: cust?.phone,
+                    firmName: firm.name,
+                    customerName: cust?.name ?? "Customer",
+                    amount: Number(p.amount),
+                    paidOn: p.paid_on,
+                    balance: activeHistoryLoan.s.balance,
+                    note: p.note,
+                  });
+                  return (
+                    <li
+                      key={p.id}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-medium tabular-nums">
+                          {inr(Number(p.amount))}{" "}
+                          <span className="text-xs font-normal text-muted-foreground">
+                            on {p.paid_on}
+                          </span>
+                        </p>
+                        {p.note && (
+                          <p className="truncate text-xs text-muted-foreground">{p.note}</p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {receipt && (
+                          <a
+                            href={receipt}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                          >
+                            <MessageCircle className="h-3 w-3" />
+                            Receipt
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          disabled={run.isPending}
+                          onClick={() => {
+                            run.mutate(() => deleteRepayment({ firm_id: firm.id, id: p.id }));
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                        >
+                          <Undo2 className="h-3 w-3" />
+                          Undo
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         )}
 
         {filter === "No loan" && (
@@ -1202,177 +1790,211 @@ function Dashboard() {
                   : "Everyone already has a loan."}
               </p>
             ) : (
-              <ul className="mt-3 grid gap-2 md:grid-cols-2">
-                {loanFree.map((c) => (
-                  <li
-                    key={c.id}
-                    className="flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-medium">{c.name}</p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {[c.phone, c.address].filter(Boolean).join(" · ") || "No contact details"}
-                      </p>
-                    </div>
-                    <button
-                      onClick={() => {
-                        setLoanFor(c.id);
-                        setPanel("loan");
-                      }}
-                      className="shrink-0 rounded-lg border px-3 py-1 text-xs"
-                    >
-                      + Loan
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <LoanFreeCustomerCards
+                customers={loanFree}
+                onAddLoan={(customerId) => {
+                  setLoanFor(customerId);
+                  setPanel("loan");
+                }}
+                onEdit={(c) => openEdit(c)}
+              />
             )}
           </section>
         )}
 
         {filter !== "No loan" && (
-          <section className="mt-6 overflow-x-auto rounded-xl border bg-card">
-            <table className="w-full text-sm">
-              <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
-                <tr>
-                  {["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map(
-                    (h) => (
-                      <th key={h} className="px-4 py-3">
+          <>
+            <CustomerCardList
+              rows={cardRows}
+              firmName={firm.name}
+              emptyMessage={
+                search.trim()
+                  ? `No customers match “${search.trim()}”.`
+                  : filter === "All"
+                    ? "No loans yet. Add a customer, then a loan."
+                    : `No ${filter.toLowerCase()} customers.`
+              }
+              onPay={(loanId) => openPay(loanId)}
+              onSettle={(loanId, balance) =>
+                openPay(loanId, { amount: Math.round(balance), note: "Full settlement" })
+              }
+              onEdit={(c) => openEdit(c)}
+              onHistory={(loanId) => openHistory(loanId)}
+              onExcel={(row) => triggerExportStatement(row.loan)}
+            />
+
+            <section className="mt-4 hidden overflow-x-auto rounded-xl border bg-card md:block">
+              <table className="w-full text-sm">
+                <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    {[
+                      "Customer",
+                      "Status",
+                      "Amount",
+                      "EMI",
+                      "Paid",
+                      "Balance",
+                      "Overdue",
+                      "Actions",
+                    ].map((h) => (
+                      <th key={h} className="px-3.5 py-3">
                         {h}
                       </th>
-                    ),
-                  )}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.length === 0 && (
-                  <tr>
-                    <td
-                      colSpan={8}
-                      className="px-4 py-8 text-left text-muted-foreground sm:py-10 sm:text-center"
-                    >
-                      {search.trim()
-                        ? `No customers match “${search.trim()}”.`
-                        : filter === "All"
-                          ? "No loans yet. Add a customer, then a loan."
-                          : `No ${filter.toLowerCase()} customers.`}
-                    </td>
+                    ))}
                   </tr>
-                )}
-                {rows.map(({ loan, s }) => (
-                  <Fragment key={loan.id}>
-                    <tr className="border-t">
-                      <td className="px-4 py-3 font-medium">
-                        {custName(loan.customer_id)}
-                        <div className="text-xs text-muted-foreground">
-                          from {loan.start_date} · {loan.months} mo
-                        </div>
-                      </td>
-                      <td className="px-4 py-3">{inr(Number(loan.principal))}</td>
-                      <td className="px-4 py-3">{Number(loan.annual_rate)}%</td>
-                      <td className="px-4 py-3">{inr(s.emi)}</td>
-                      <td className="px-4 py-3">{inr(s.paid)}</td>
-                      <td className="px-4 py-3">
-                        {s.balance <= 0 ? (
-                          <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span>
-                        ) : (
-                          inr(s.balance)
-                        )}
-                      </td>
-                      <td
-                        className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}
-                      >
-                        {inr(s.overdue)}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => setPayFor(payFor === loan.id ? null : loan.id)}
-                          className="rounded-lg border px-3 py-1 text-xs"
-                        >
-                          Record payment
-                        </button>
-                        <button
-                          onClick={() =>
-                            void exportStatement(
-                              custName(loan.customer_id),
-                              {
-                                ...loan,
-                                principal: Number(loan.principal),
-                                annual_rate: Number(loan.annual_rate),
-                              },
-                              firmData.repayments
-                                .filter((p) => p.loan_id === loan.id)
-                                .map((p) => ({
-                                  amount: Number(p.amount),
-                                  paid_on: p.paid_on,
-                                  note: p.note,
-                                })),
-                              firm.name,
-                            )
-                          }
-                          className="ml-2 rounded-lg border px-3 py-1 text-xs"
-                        >
-                          Excel
-                        </button>
+                </thead>
+                <tbody>
+                  {rows.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                        {search.trim()
+                          ? `No customers match “${search.trim()}”.`
+                          : filter === "All"
+                            ? "No loans yet. Add a customer, then a loan."
+                            : `No ${filter.toLowerCase()} customers.`}
                       </td>
                     </tr>
-                    {payFor === loan.id && (
-                      <tr className="bg-muted/50">
-                        <td colSpan={8} className="px-4 py-3">
-                          <form
-                            className="flex flex-wrap items-end gap-3"
-                            onSubmit={(e) => {
-                              const g = form(e);
-                              run.mutate(() =>
-                                savePayment({
-                                  firm_id: firm.id,
-                                  data: {
-                                    loan_id: loan.id,
-                                    amount: Number(g("amount")),
-                                    paid_on: g("date"),
-                                    note: g("note"),
-                                  },
-                                }),
-                              );
-                            }}
+                  )}
+                  {rows.map(({ loan, s, split, status: rowStatus, nextDue, customer }) => {
+                    const tel = callHref(customer.phone);
+                    const wa = whatsappReminderUrl({
+                      phone: customer.phone,
+                      firmName: firm.name,
+                      customerName: customer.name,
+                      emi: s.emi,
+                      overdue: s.overdue,
+                      balance: s.balance,
+                      nextDue,
+                    });
+                    return (
+                      <tr key={loan.id} className="border-t align-top">
+                        <td className="px-3.5 py-3">
+                          <div className="font-medium">{customer.name}</div>
+                          <div className="text-xs text-muted-foreground">
+                            from {loan.start_date} · {Number(loan.annual_rate)}% · {loan.months} mo
+                          </div>
+                          {nextDue && rowStatus !== "Closed" && (
+                            <div className="text-[11px] text-foreground/75">
+                              Next due: {nextDue}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <span
+                            className={`inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass(rowStatus)}`}
                           >
-                            <label className="text-sm">
-                              Amount (₹)
-                              <input
-                                name="amount"
-                                type="number"
-                                min="1"
-                                required
-                                defaultValue={Math.round(s.emi)}
-                                className={field}
-                              />
-                            </label>
-                            <label className="text-sm">
-                              Date
-                              <input
-                                name="date"
-                                type="date"
-                                required
-                                defaultValue={new Date().toISOString().slice(0, 10)}
-                                className={field}
-                              />
-                            </label>
-                            <label className="text-sm">
-                              Note
-                              <input name="note" className={field} />
-                            </label>
-                            <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
-                              Save
+                            {rowStatus}
+                          </span>
+                        </td>
+                        <td className="px-3.5 py-3 tabular-nums">{inr(Number(loan.principal))}</td>
+                        <td className="px-3.5 py-3 tabular-nums">{inr(s.emi)}</td>
+                        <td className="px-3.5 py-3 tabular-nums">
+                          <div>{inr(s.paid)}</div>
+                          <div className="text-[10px] text-muted-foreground">
+                            P {inr(split.paidPrincipal)} · I {inr(split.paidInterest)}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 tabular-nums">
+                          {s.balance <= 0 ? (
+                            <span className="text-muted-foreground">₹0</span>
+                          ) : (
+                            <>
+                              <div>{inr(s.balance)}</div>
+                              <div className="text-[10px] text-muted-foreground">
+                                P {inr(split.balancePrincipal)} · I {inr(split.balanceInterest)}
+                              </div>
+                            </>
+                          )}
+                        </td>
+                        <td
+                          className={`px-3.5 py-3 tabular-nums ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}
+                        >
+                          {inr(s.overdue)}
+                        </td>
+                        <td className="px-3.5 py-3">
+                          <div className="flex flex-wrap items-center justify-end gap-1">
+                            {s.balance > 0 && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => openPay(loan.id)}
+                                  className="rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground"
+                                >
+                                  Pay
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Settle remaining balance"
+                                  onClick={() =>
+                                    openPay(loan.id, {
+                                      amount: Math.round(s.balance),
+                                      note: "Full settlement",
+                                    })
+                                  }
+                                  className="rounded-lg border border-primary/30 bg-primary/5 px-2 py-1 text-xs font-medium text-primary"
+                                >
+                                  Settle
+                                </button>
+                              </>
+                            )}
+                            {tel && (
+                              <a
+                                href={tel}
+                                title={`Call ${customer.name}`}
+                                aria-label={`Call ${customer.name}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-muted"
+                              >
+                                <Phone className="h-3.5 w-3.5 text-primary" />
+                              </a>
+                            )}
+                            {wa && (
+                              <a
+                                href={wa}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`WhatsApp reminder to ${customer.name}`}
+                                aria-label={`WhatsApp ${customer.name}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5" />
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              title="Payment history & undo"
+                              aria-label={`History for ${customer.name}`}
+                              onClick={() => openHistory(loan.id)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-muted"
+                            >
+                              <History className="h-3.5 w-3.5" />
                             </button>
-                          </form>
+                            <button
+                              type="button"
+                              title="Edit customer"
+                              aria-label={`Edit ${customer.name}`}
+                              onClick={() => openEdit(customer)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-muted"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              title="Download Excel statement"
+                              aria-label={`Excel statement for ${customer.name}`}
+                              onClick={() => triggerExportStatement(loan)}
+                              className="rounded-lg border px-2 py-1 text-xs hover:bg-muted"
+                            >
+                              Excel
+                            </button>
+                          </div>
                         </td>
                       </tr>
-                    )}
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </section>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </section>
+          </>
         )}
       </main>
     </div>

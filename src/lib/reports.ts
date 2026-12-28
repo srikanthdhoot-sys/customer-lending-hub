@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ledgerForFirm, type DeviceLedger } from "./device-schema";
-import { loanSummary } from "./emi";
+import { loanSummary, nextDueDate, splitAmountByLoan, splitPrincipalInterest } from "./emi";
 
 export function localDate(today = new Date()): string {
   return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
@@ -20,10 +20,14 @@ export function prepareReports(data: DeviceLedger, firmId: string, from: string,
   const loanMap = new Map(loans.map((l) => [l.id, l]));
   const paid = new Map<string, number>();
   for (const p of payments) paid.set(p.loan_id, (paid.get(p.loan_id) ?? 0) + p.amount);
-  const snapshots = loans.map((l) => ({
-    loan: l,
-    summary: loanSummary(l, paid.get(l.id) ?? 0, new Date(`${to}T00:00:00`)),
-  }));
+  const snapshots = loans.map((l) => {
+    const loanPaid = paid.get(l.id) ?? 0;
+    return {
+      loan: l,
+      summary: loanSummary(l, loanPaid, new Date(`${to}T00:00:00`)),
+      split: splitPrincipalInterest(l.principal, l.annual_rate, l.months, loanPaid),
+    };
+  });
   const overdue = snapshots
     .filter((r) => r.summary.overdue > 0)
     .map(({ loan, summary }) => ({
@@ -35,9 +39,20 @@ export function prepareReports(data: DeviceLedger, firmId: string, from: string,
       paid: summary.paid,
       balance: summary.balance,
       overdue: summary.overdue,
+      nextDue: nextDueDate(loan, summary.paid),
     }))
     .sort((a, b) => b.overdue - a.overdue || a.customer.localeCompare(b.customer));
   const inRange = (date: string) => date >= from && date <= to;
+  const periodPayments = payments.filter((p) => inRange(p.paid_on));
+  let collectedPrincipal = 0;
+  let collectedInterest = 0;
+  for (const p of periodPayments) {
+    const loan = loanMap.get(p.loan_id);
+    if (!loan) continue;
+    const part = splitAmountByLoan(loan, p.amount);
+    collectedPrincipal += part.principal;
+    collectedInterest += part.interest;
+  }
   const entries = [
     ...loans
       .filter((l) => inRange(l.start_date))
@@ -51,18 +66,16 @@ export function prepareReports(data: DeviceLedger, firmId: string, from: string,
         collected: 0,
         note: "",
       })),
-    ...payments
-      .filter((p) => inRange(p.paid_on))
-      .map((p) => ({
-        id: p.id,
-        loanId: p.loan_id,
-        date: p.paid_on,
-        customer: customers.get(loanMap.get(p.loan_id)?.customer_id ?? "")?.name ?? "—",
-        type: "Payment received",
-        lent: 0,
-        collected: p.amount,
-        note: p.note ?? "",
-      })),
+    ...periodPayments.map((p) => ({
+      id: p.id,
+      loanId: p.loan_id,
+      date: p.paid_on,
+      customer: customers.get(loanMap.get(p.loan_id)?.customer_id ?? "")?.name ?? "—",
+      type: "Payment received",
+      lent: 0,
+      collected: p.amount,
+      note: p.note ?? "",
+    })),
   ].sort(
     (a, b) =>
       a.date.localeCompare(b.date) || a.type.localeCompare(b.type) || a.id.localeCompare(b.id),
@@ -92,6 +105,12 @@ export function prepareReports(data: DeviceLedger, firmId: string, from: string,
       collected: entries.reduce((s, e) => s + e.collected, 0),
       balance: snapshots.reduce((s, r) => s + r.summary.balance, 0),
       overdue: snapshots.reduce((s, r) => s + r.summary.overdue, 0),
+    },
+    split: {
+      collectedPrincipal,
+      collectedInterest,
+      balancePrincipal: snapshots.reduce((s, r) => s + r.split.balancePrincipal, 0),
+      balanceInterest: snapshots.reduce((s, r) => s + r.split.balanceInterest, 0),
     },
   };
 }

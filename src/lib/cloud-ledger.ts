@@ -1,9 +1,11 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDocs,
   query,
   setDoc,
+  updateDoc,
   where,
   writeBatch,
   type DocumentData,
@@ -189,7 +191,7 @@ export async function addCloudLoan(
 export async function addCloudRepayment(
   uid: string,
   { data, firm_id }: { data: z.input<typeof paymentInput>; firm_id?: string },
-): Promise<{ ok: true }> {
+): Promise<{ ok: true; id: string }> {
   const input = paymentInput.parse(data);
   if (!firm_id) throw new Error("Choose a firm before saving");
   const current = await getCloudLedger(uid);
@@ -212,6 +214,118 @@ export async function addCloudRepayment(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `repayments/${id}`);
+  }
+  return { ok: true, id };
+}
+
+async function deleteBatches(
+  collectionName: "customers" | "loans" | "repayments",
+  ids: string[],
+): Promise<void> {
+  if (!ids.length) return;
+  const db = getFirebaseDb();
+  for (let i = 0; i < ids.length; i += BATCH_LIMIT) {
+    const chunk = ids.slice(i, i + BATCH_LIMIT);
+    const batch = writeBatch(db);
+    for (const id of chunk) {
+      batch.delete(doc(db, collectionName, id));
+    }
+    try {
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `${collectionName}/${chunk[0] ?? ""}`);
+    }
+  }
+}
+
+export async function updateCloudCustomer(
+  uid: string,
+  { id, data, firm_id }: { id: string; data: z.input<typeof customerInput>; firm_id?: string },
+): Promise<{ ok: true }> {
+  const input = customerInput.parse(data);
+  if (!firm_id) throw new Error("Choose a firm before saving");
+  const current = await getCloudLedger(uid);
+  if (!current.customers.some((c) => c.id === id && c.firm_id === firm_id)) {
+    throw new Error("Customer not found");
+  }
+  const db = getFirebaseDb();
+  try {
+    await updateDoc(doc(db, "customers", id), {
+      name: input.name,
+      phone: input.phone || null,
+      address: input.address || null,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `customers/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function deleteCloudRepayment(
+  uid: string,
+  { id, firm_id }: { id: string; firm_id?: string },
+): Promise<{ ok: true }> {
+  if (!firm_id) throw new Error("Choose a firm before deleting");
+  const current = await getCloudLedger(uid);
+  const payment = current.repayments.find((p) => p.id === id);
+  if (!payment) throw new Error("Payment not found");
+  const loan = current.loans.find((l) => l.id === payment.loan_id);
+  const ownsFirm = Boolean(
+    loan && current.customers.some((c) => c.id === loan.customer_id && c.firm_id === firm_id),
+  );
+  if (!ownsFirm) throw new Error("Payment not found");
+  const db = getFirebaseDb();
+  try {
+    await deleteDoc(doc(db, "repayments", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `repayments/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function deleteCloudLoan(
+  uid: string,
+  { id, firm_id }: { id: string; firm_id?: string },
+): Promise<{ ok: true }> {
+  if (!firm_id) throw new Error("Choose a firm before deleting");
+  const current = await getCloudLedger(uid);
+  const ownsLoan = current.loans.some(
+    (l) =>
+      l.id === id && current.customers.some((c) => c.id === l.customer_id && c.firm_id === firm_id),
+  );
+  if (!ownsLoan) throw new Error("Loan not found");
+  // Delete child repayments before parent loan.
+  const repaymentIds = current.repayments.filter((p) => p.loan_id === id).map((p) => p.id);
+  await deleteBatches("repayments", repaymentIds);
+  const db = getFirebaseDb();
+  try {
+    await deleteDoc(doc(db, "loans", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `loans/${id}`);
+  }
+  return { ok: true };
+}
+
+export async function deleteCloudCustomer(
+  uid: string,
+  { id, firm_id }: { id: string; firm_id?: string },
+): Promise<{ ok: true }> {
+  if (!firm_id) throw new Error("Choose a firm before deleting");
+  const current = await getCloudLedger(uid);
+  if (!current.customers.some((c) => c.id === id && c.firm_id === firm_id)) {
+    throw new Error("Customer not found");
+  }
+  // Delete child repayments -> loans -> customer to avoid orphans.
+  const loanIds = current.loans.filter((l) => l.customer_id === id).map((l) => l.id);
+  const loanIdSet = new Set(loanIds);
+  const repaymentIds = current.repayments.filter((p) => loanIdSet.has(p.loan_id)).map((p) => p.id);
+  await deleteBatches("repayments", repaymentIds);
+  await deleteBatches("loans", loanIds);
+  const db = getFirebaseDb();
+  try {
+    await deleteDoc(doc(db, "customers", id));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `customers/${id}`);
   }
   return { ok: true };
 }

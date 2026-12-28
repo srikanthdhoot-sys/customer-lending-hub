@@ -203,6 +203,49 @@ describe("prepareReports", () => {
     );
     expect(() => prepareReports(ledger, RF, "bad-date", "2026-04-15")).toThrow(/valid date range/i);
   });
+
+  it("computes proportional principal and interest split for collections and balances", () => {
+    const ledger: DeviceLedger = {
+      firms: [{ id: RF, name: "RF" }],
+      customers: [
+        {
+          id: C_A,
+          firm_id: RF,
+          name: "Asha",
+          phone: "9876543210",
+          address: null,
+          created_at: "2026-01-01",
+        },
+      ],
+      loans: [
+        {
+          id: L_A,
+          customer_id: C_A,
+          principal: 100000,
+          annual_rate: 12,
+          months: 12,
+          start_date: "2026-01-01",
+          created_at: "2026-01-01",
+        },
+      ],
+      repayments: [
+        {
+          id: "30000000-0000-4000-8000-000000000099",
+          loan_id: L_A,
+          amount: 11200,
+          paid_on: "2026-02-01",
+          note: "EMI 1",
+          created_at: "2026-02-01",
+        },
+      ],
+    };
+    const report = prepareReports(ledger, RF, "2026-01-01", "2026-04-01");
+    expect(report.split.collectedPrincipal).toBeCloseTo(10000);
+    expect(report.split.collectedInterest).toBeCloseTo(1200);
+    expect(report.split.balancePrincipal).toBeCloseTo(90000);
+    expect(report.split.balanceInterest).toBeCloseTo(10800);
+    expect(report.overdue[0]?.nextDue).toBe("2026-03-01");
+  });
 });
 
 function readBlobBuffer(blob: Blob): Promise<ArrayBuffer> {

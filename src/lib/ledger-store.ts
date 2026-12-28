@@ -4,9 +4,13 @@ import {
   addCloudCustomersAndLoans,
   addCloudLoan,
   addCloudRepayment,
+  deleteCloudCustomer,
+  deleteCloudLoan,
+  deleteCloudRepayment,
   getCloudLedger,
   mergeLedgerIntoCloud,
   setupCloudFirms,
+  updateCloudCustomer,
 } from "./cloud-ledger";
 import type { importedLoanSchema } from "./customer-import";
 import {
@@ -15,9 +19,13 @@ import {
   addLoan,
   addRepayment,
   backupBlob,
+  deleteCustomer,
+  deleteLoan,
+  deleteRepayment,
   getLedger,
   restoreBackup,
   setupFirms,
+  updateCustomer,
 } from "./device-ledger";
 import {
   emptyLedger,
@@ -51,6 +59,15 @@ export async function addCustomerRecord(args: {
   return uid ? addCloudCustomer(uid, args) : addCustomer(args);
 }
 
+export async function updateCustomerRecord(args: {
+  id: string;
+  data: z.input<typeof customerInput>;
+  firm_id?: string;
+}) {
+  const uid = activeUid();
+  return uid ? updateCloudCustomer(uid, args) : updateCustomer(args);
+}
+
 export async function addLoanRecord(args: { data: z.input<typeof loanInput>; firm_id?: string }) {
   const uid = activeUid();
   return uid ? addCloudLoan(uid, args) : addLoan(args);
@@ -62,6 +79,21 @@ export async function addRepaymentRecord(args: {
 }) {
   const uid = activeUid();
   return uid ? addCloudRepayment(uid, args) : addRepayment(args);
+}
+
+export async function deleteRepaymentRecord(args: { id: string; firm_id?: string }) {
+  const uid = activeUid();
+  return uid ? deleteCloudRepayment(uid, args) : deleteRepayment(args);
+}
+
+export async function deleteLoanRecord(args: { id: string; firm_id?: string }) {
+  const uid = activeUid();
+  return uid ? deleteCloudLoan(uid, args) : deleteLoan(args);
+}
+
+export async function deleteCustomerRecord(args: { id: string; firm_id?: string }) {
+  const uid = activeUid();
+  return uid ? deleteCloudCustomer(uid, args) : deleteCustomer(args);
 }
 
 export async function addCustomersAndLoansRecords(args: {

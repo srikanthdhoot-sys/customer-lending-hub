@@ -15,10 +15,14 @@ export async function reportExcel(report: Reports): Promise<Blob> {
     ["Collected in period", report.totals.collected],
     ["Outstanding as of end", report.totals.balance],
     ["Overdue as of end", report.totals.overdue],
+    ["Collected — Principal (est.)", report.split.collectedPrincipal],
+    ["Collected — Interest (est.)", report.split.collectedInterest],
+    ["Outstanding — Principal (est.)", report.split.balancePrincipal],
+    ["Outstanding — Interest (est.)", report.split.balanceInterest],
   ]) {
     summary.addRow([label, value]).getCell(2).numFmt = "₹#,##0.00";
   }
-  summary.addRow(["Method", "Flat simple interest"]);
+  summary.addRow(["Method", "Flat simple interest (proportional principal/interest split)"]);
   summary.addRow([
     "Note",
     "Collections are not profit. No cash opening balance or expenses are recorded.",

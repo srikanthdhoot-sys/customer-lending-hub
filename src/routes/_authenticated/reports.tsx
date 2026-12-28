@@ -1,9 +1,10 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryErrorResetBoundary } from "@tanstack/react-query";
-import { BarChart3, Users } from "lucide-react";
+import { BarChart3, MessageCircle, Phone, Users } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { callHref, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { getActiveLedger } from "@/lib/ledger-store";
 import { localDate, prepareReports, type Reports } from "@/lib/reports";
@@ -112,7 +113,7 @@ function ReportTable({
 }: {
   title: string;
   headers: string[];
-  rows: (string | number)[][];
+  rows: (string | number | React.ReactNode)[][];
   empty: string;
 }) {
   return (
@@ -296,16 +297,27 @@ function ReportsPage() {
             </div>
             <section className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-4">
               {[
-                ["Lent in period", report.totals.lent],
-                ["Collected in period", report.totals.collected],
-                ["Outstanding as of end", report.totals.balance],
-                ["Overdue as of end", report.totals.overdue],
-              ].map(([label, value]) => (
+                { label: "Lent in period", value: report.totals.lent, sub: "" },
+                {
+                  label: "Collected in period",
+                  value: report.totals.collected,
+                  sub: `P ${inr(report.split.collectedPrincipal)} · I ${inr(report.split.collectedInterest)}`,
+                },
+                {
+                  label: "Outstanding as of end",
+                  value: report.totals.balance,
+                  sub: `P ${inr(report.split.balancePrincipal)} · I ${inr(report.split.balanceInterest)}`,
+                },
+                { label: "Overdue as of end", value: report.totals.overdue, sub: "" },
+              ].map(({ label, value, sub }) => (
                 <div key={label} className="min-w-0 rounded-xl border bg-card p-4">
                   <p className="text-xs text-muted-foreground">{label}</p>
-                  <p className="mt-2 break-words font-display text-xl sm:text-2xl">
+                  <p className="mt-2 break-words font-display text-xl tabular-nums sm:text-2xl">
                     {inr(Number(value))}
                   </p>
+                  {sub && (
+                    <p className="mt-1 text-[11px] tabular-nums text-muted-foreground">{sub}</p>
+                  )}
                 </div>
               ))}
             </section>
@@ -340,6 +352,7 @@ function ReportsPage() {
               headers={[
                 "Customer",
                 "Phone",
+                "Action",
                 "Loan start",
                 "Monthly EMI",
                 "Paid to date",
@@ -347,16 +360,56 @@ function ReportsPage() {
                 "Overdue",
                 "Loan reference",
               ]}
-              rows={report.overdue.map((r) => [
-                r.customer,
-                r.phone || "—",
-                r.start,
-                inr(r.emi),
-                inr(r.paid),
-                inr(r.balance),
-                inr(r.overdue),
-                r.loanId,
-              ])}
+              rows={report.overdue.map((r) => {
+                const tel = callHref(r.phone);
+                const wa = whatsappReminderUrl({
+                  phone: r.phone,
+                  firmName: firm.name,
+                  customerName: r.customer,
+                  emi: r.emi,
+                  overdue: r.overdue,
+                  balance: r.balance,
+                  nextDue: r.nextDue,
+                });
+                return [
+                  r.customer,
+                  r.phone || "—",
+                  tel || wa ? (
+                    <div className="flex items-center gap-1.5 whitespace-nowrap">
+                      {tel && (
+                        <a
+                          href={tel}
+                          aria-label={`Call ${r.customer}`}
+                          className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-xs font-medium hover:bg-muted"
+                        >
+                          <Phone className="h-3 w-3 text-primary" />
+                          Call
+                        </a>
+                      )}
+                      {wa && (
+                        <a
+                          href={wa}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-label={`WhatsApp ${r.customer}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          WhatsApp
+                        </a>
+                      )}
+                    </div>
+                  ) : (
+                    "—"
+                  ),
+                  r.start,
+                  inr(r.emi),
+                  inr(r.paid),
+                  inr(r.balance),
+                  inr(r.overdue),
+                  r.loanId,
+                ];
+              })}
               empty="No overdue loans as of the end date."
             />
           </>
@@ -371,8 +424,8 @@ function ReportsPage() {
             <li>Record every payment with its actual date and a receipt reference in the note.</li>
             <li>Review overdue customers regularly, starting with the largest overdue amounts.</li>
             <li>
-              Collections are not profit. These reports do not include expenses, opening cash or a
-              principal/interest split.
+              Collections are not profit. Principal/interest splits are proportional flat
+              simple-interest estimates and do not include expenses or opening cash.
             </li>
           </ul>
           <p className="mt-3 text-xs text-muted-foreground">

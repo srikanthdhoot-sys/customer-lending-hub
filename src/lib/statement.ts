@@ -1,4 +1,4 @@
-import { loanSummary } from "./emi";
+import { loanSummary, splitPrincipalInterest } from "./emi";
 
 type Loan = { principal: number; annual_rate: number; months: number; start_date: string };
 type Pay = { amount: number; paid_on: string; note: string | null };
@@ -67,16 +67,22 @@ export async function exportStatement(
   ws.addRow([firmName]).font = { bold: true, size: 14 };
   ws.addRow(["Loan statement", new Date().toLocaleDateString("en-IN")]);
   ws.addRow([]);
+  const split = splitPrincipalInterest(loan.principal, loan.annual_rate, loan.months, paid);
   const info: [string, number | string, boolean][] = [
     ["Customer", customer, false],
     ["Start date", loan.start_date, false],
-    ["Loan amount", loan.principal, true],
+    ["Loan amount (Principal)", loan.principal, true],
+    ["Total interest (flat simple)", split.totalInterest, true],
     ["Interest (simple) % / year", loan.annual_rate, false],
     ["Months", loan.months, false],
     ["Monthly EMI", s.emi, true],
     ["Total payable", s.total, true],
     ["Total paid", s.paid, true],
+    ["Paid (Principal)", split.paidPrincipal, true],
+    ["Paid (Interest)", split.paidInterest, true],
     ["Balance", s.balance, true],
+    ["Balance (Principal)", split.balancePrincipal, true],
+    ["Balance (Interest)", split.balanceInterest, true],
     ["Overdue now", s.overdue, true],
   ];
   for (const [k, v, m] of info) {
