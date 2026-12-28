@@ -124,6 +124,7 @@ function sampleLedger(): DeviceLedger {
         created_at: "2026-02-15",
       },
     ],
+    expenses: [],
   };
 }
 
@@ -238,6 +239,7 @@ describe("prepareReports", () => {
           created_at: "2026-02-01",
         },
       ],
+      expenses: [],
     };
     const report = prepareReports(ledger, RF, "2026-01-01", "2026-04-01");
     expect(report.split.collectedPrincipal).toBeCloseTo(10000);
@@ -271,6 +273,7 @@ describe("reportExcel and downloadReport", () => {
       "Ledger",
       "Monthly activity",
       "Overdue",
+      "Expenses",
     ]);
 
     const summary = wb.getWorksheet("Summary")!;

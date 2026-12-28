@@ -2,36 +2,47 @@ import type { z } from "zod";
 import {
   addCloudCustomer,
   addCloudCustomersAndLoans,
+  addCloudExpense,
   addCloudLoan,
   addCloudRepayment,
   deleteCloudCustomer,
+  deleteCloudExpense,
   deleteCloudLoan,
   deleteCloudRepayment,
   getCloudLedger,
   mergeLedgerIntoCloud,
+  setCloudFirmOpeningCash,
   setupCloudFirms,
   updateCloudCustomer,
+  updateCloudLoan,
+  updateCloudRepayment,
 } from "./cloud-ledger";
 import type { importedLoanSchema } from "./customer-import";
 import {
   addCustomer,
   addCustomersAndLoans,
+  addExpense,
   addLoan,
   addRepayment,
   backupBlob,
   deleteCustomer,
+  deleteExpense,
   deleteLoan,
   deleteRepayment,
   getLedger,
   restoreBackup,
+  setFirmOpeningCash,
   setupFirms,
   updateCustomer,
+  updateLoan,
+  updateRepayment,
 } from "./device-ledger";
 import {
   emptyLedger,
   validateLedger,
   type customerInput,
   type DeviceLedger,
+  type expenseInput,
   type loanInput,
   type paymentInput,
 } from "./device-schema";
@@ -77,12 +88,30 @@ export async function addLoanRecord(args: {
   return uid ? addCloudLoan(uid, args) : addLoan(args);
 }
 
+export async function updateLoanRecord(args: {
+  id: string;
+  data: z.input<typeof loanInput>;
+  firm_id?: string;
+}) {
+  const uid = activeUid();
+  return uid ? updateCloudLoan(uid, args) : updateLoan(args);
+}
+
 export async function addRepaymentRecord(args: {
   data: z.input<typeof paymentInput>;
   firm_id?: string;
 }) {
   const uid = activeUid();
   return uid ? addCloudRepayment(uid, args) : addRepayment(args);
+}
+
+export async function updateRepaymentRecord(args: {
+  id: string;
+  data: z.input<typeof paymentInput>;
+  firm_id?: string;
+}) {
+  const uid = activeUid();
+  return uid ? updateCloudRepayment(uid, args) : updateRepayment(args);
 }
 
 export async function deleteRepaymentRecord(args: { id: string; firm_id?: string }) {
@@ -98,6 +127,24 @@ export async function deleteLoanRecord(args: { id: string; firm_id?: string }) {
 export async function deleteCustomerRecord(args: { id: string; firm_id?: string }) {
   const uid = activeUid();
   return uid ? deleteCloudCustomer(uid, args) : deleteCustomer(args);
+}
+
+export async function addExpenseRecord(args: {
+  data: z.input<typeof expenseInput>;
+  firm_id: string;
+}) {
+  const uid = activeUid();
+  return uid ? addCloudExpense(uid, args) : addExpense(args);
+}
+
+export async function deleteExpenseRecord(args: { id: string; firm_id: string }) {
+  const uid = activeUid();
+  return uid ? deleteCloudExpense(uid, args) : deleteExpense(args);
+}
+
+export async function setFirmOpeningCashRecord(args: { firm_id: string; amount: number | null }) {
+  const uid = activeUid();
+  return uid ? setCloudFirmOpeningCash(uid, args) : setFirmOpeningCash(args);
 }
 
 export async function addCustomersAndLoansRecords(args: {

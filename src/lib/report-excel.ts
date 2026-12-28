@@ -19,14 +19,20 @@ export async function reportExcel(report: Reports): Promise<Blob> {
     ["Collected — Interest (est.)", report.split.collectedInterest],
     ["Outstanding — Principal (est.)", report.split.balancePrincipal],
     ["Outstanding — Interest (est.)", report.split.balanceInterest],
+    ["Opening cash", report.cashflow.openingCash],
+    ["Collected via Cash (incl. late fee)", report.cashflow.collectedCash],
+    ["Collected via UPI (incl. late fee)", report.cashflow.collectedUpi],
+    ["Collected via Bank (incl. late fee)", report.cashflow.collectedBank],
+    ["Late fees collected", report.cashflow.lateFees],
+    ["Settlement waivers / discounts", report.cashflow.waivers],
+    ["Expenses in period", report.cashflow.expensesTotal],
+    ["Net cash position (period)", report.cashflow.netCashPosition],
+    ["Est. net operating (I + fees - exp - waivers)", report.cashflow.operatingProfitEst],
   ]) {
     summary.addRow([label, value]).getCell(2).numFmt = "₹#,##0.00";
   }
   summary.addRow(["Method", "Flat simple interest (proportional principal/interest split)"]);
-  summary.addRow([
-    "Note",
-    "Collections are not profit. No cash opening balance or expenses are recorded.",
-  ]);
+  summary.addRow(["Note", "Verify cash/bank statements independently before filing accounts."]);
   function sheet(
     name: string,
     headers: string[],
@@ -83,6 +89,18 @@ export async function reportExcel(report: Reports): Promise<Blob> {
       r.pageRef,
     ]),
     [4, 5, 6, 7],
+  );
+  sheet(
+    "Expenses",
+    ["Date", "Category", "Mode", "Amount", "Note"],
+    report.expenses.map((e) => [
+      e.spent_on,
+      e.category,
+      e.payment_mode ? e.payment_mode.toUpperCase() : "",
+      e.amount,
+      e.note ?? "",
+    ]),
+    [4],
   );
   const buffer = await wb.xlsx.writeBuffer();
   return new Blob([buffer as BlobPart], {

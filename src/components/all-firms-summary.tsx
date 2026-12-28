@@ -1,5 +1,5 @@
 import { Building2, ChevronRight } from "lucide-react";
-import { ledgerForFirm, type DeviceLedger } from "@/lib/device-schema";
+import { ledgerForFirm, repaymentCredit, type DeviceLedger } from "@/lib/device-schema";
 import { inr, isDueSoon, loanSummary, splitPrincipalInterest } from "@/lib/emi";
 
 export function AllFirmsSummary({
@@ -25,7 +25,7 @@ export function AllFirmsSummary({
     for (const loan of book.loans) {
       const paid = book.repayments
         .filter((p) => p.loan_id === loan.id)
-        .reduce((sum, p) => sum + Number(p.amount), 0);
+        .reduce((sum, p) => sum + repaymentCredit(p), 0);
       const s = loanSummary(loan, paid);
       const split = splitPrincipalInterest(loan.principal, loan.annual_rate, loan.months, paid);
       lent += Number(loan.principal);

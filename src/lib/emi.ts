@@ -142,3 +142,96 @@ export function splitPrincipalInterest(
     balanceInterest: Math.max(0, totalInterest - paidInterest),
   };
 }
+
+export type EmiInstallmentStatus =
+  "Paid" | "Partial" | "Overdue" | "Due today" | "Due soon" | "Upcoming";
+
+export type EmiScheduleRow = {
+  index: number;
+  dueDate: string;
+  amount: number;
+  paidAmount: number;
+  paidOn: string | null;
+  status: EmiInstallmentStatus;
+};
+
+/**
+ * Full installment-by-installment EMI schedule (1..months), allocating cumulative
+ * repayments chronologically (with final-installment rounding adjustment).
+ */
+export function buildEmiSchedule(
+  loan: { principal: number; annual_rate: number; months: number; start_date: string },
+  payments: { amount: number; waiver?: number | null | undefined; paid_on: string }[],
+  today: Date = new Date(),
+  dueSoonDays = 7,
+): EmiScheduleRow[] {
+  const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
+  if (emi <= 0 || loan.months <= 0) return [];
+  const total = emi * loan.months;
+
+  const sorted = [...payments].sort((a, b) => a.paid_on.localeCompare(b.paid_on));
+  let payIdx = 0;
+  let payLeft = sorted[0]
+    ? Number(sorted[0].amount) + Math.max(0, Number(sorted[0].waiver ?? 0))
+    : 0;
+
+  const rows: EmiScheduleRow[] = [];
+  let scheduledSum = 0;
+  for (let k = 1; k <= loan.months; k++) {
+    const isFinal = k === loan.months;
+    const installment = isFinal ? Math.max(0, total - scheduledSum) : emi;
+    scheduledSum += installment;
+    const dueDate = addMonthsClampedLocal(loan.start_date, k);
+
+    let allocated = 0;
+    let settledOn: string | null = null;
+    let remaining = installment;
+
+    while (remaining > 0 && payIdx < sorted.length) {
+      if (payLeft <= 0) {
+        payIdx++;
+        payLeft = sorted[payIdx]
+          ? Number(sorted[payIdx]!.amount) + Math.max(0, Number(sorted[payIdx]!.waiver ?? 0))
+          : 0;
+        continue;
+      }
+      const take = Math.min(remaining, payLeft);
+      allocated += take;
+      payLeft -= take;
+      remaining -= take;
+      settledOn = sorted[payIdx]!.paid_on;
+      if (payLeft <= 0) {
+        payIdx++;
+        payLeft = sorted[payIdx]
+          ? Number(sorted[payIdx]!.amount) + Math.max(0, Number(sorted[payIdx]!.waiver ?? 0))
+          : 0;
+      }
+    }
+
+    const days = daysUntilDue(dueDate, today);
+    let status: EmiInstallmentStatus;
+    if (installment - allocated < ROUNDING_TOLERANCE) {
+      status = "Paid";
+    } else if (days < 0) {
+      status = "Overdue";
+    } else if (allocated >= ROUNDING_TOLERANCE) {
+      status = "Partial";
+    } else if (days === 0) {
+      status = "Due today";
+    } else if (days <= dueSoonDays) {
+      status = "Due soon";
+    } else {
+      status = "Upcoming";
+    }
+
+    rows.push({
+      index: k,
+      dueDate,
+      amount: installment,
+      paidAmount: Math.min(installment, allocated),
+      paidOn: allocated >= ROUNDING_TOLERANCE ? settledOn : null,
+      status,
+    });
+  }
+  return rows;
+}

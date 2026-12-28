@@ -11,7 +11,7 @@ import {
   ArrowDownLeft,
   BarChart3,
   Building2,
-  CheckCircle2,
+  CalendarCheck2,
   Clock,
   Download,
   FileSpreadsheet,
@@ -20,7 +20,9 @@ import {
   Pencil,
   Phone,
   Plus,
+  Printer,
   Search,
+  Share2,
   Trash2,
   Undo2,
   Upload,
@@ -30,13 +32,22 @@ import {
 import { useState } from "react";
 import { AllFirmsSummary } from "@/components/all-firms-summary";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { CollectionSheet } from "@/components/collection-sheet";
 import {
   CustomerCardList,
   LoanFreeCustomerCards,
   statusBadgeClass,
   type LoanCardRow,
 } from "@/components/customer-card-list";
-import { AddLoanPanel, CustomerFormFields, readCustomerForm } from "@/components/ledger-forms";
+import { EmiScheduleView } from "@/components/emi-schedule-view";
+import {
+  AddLoanPanel,
+  CustomerFormFields,
+  EditLoanPanel,
+  PaymentFormPanel,
+  readCustomerForm,
+  type DeviceRepayment,
+} from "@/components/ledger-forms";
 import { callHref, whatsappReceiptUrl, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
@@ -53,6 +64,8 @@ import {
   restoreActiveBackup as restoreBackup,
   setupFirmRecords as setupFirms,
   updateCustomerRecord as updateCustomer,
+  updateLoanRecord as updateLoan,
+  updateRepaymentRecord as updateRepayment,
 } from "@/lib/ledger-store";
 import {
   buildCustomerImportPreview,
@@ -62,8 +75,15 @@ import {
   type ExistingLoanRef,
 } from "@/lib/customer-import";
 import { downloadBackup } from "@/lib/device-backup";
-import { ledgerForFirm, type DeviceLedger } from "@/lib/device-schema";
-import { inr, loanSummary, nextDueDate, splitPrincipalInterest } from "@/lib/emi";
+import {
+  ledgerForFirm,
+  nextReceiptNumber,
+  PAYMENT_MODE_LABELS,
+  repaymentCredit,
+  type DeviceLedger,
+  type PaymentMode,
+} from "@/lib/device-schema";
+import { buildEmiSchedule, inr, loanSummary, nextDueDate, splitPrincipalInterest } from "@/lib/emi";
 import {
   loanBucketStatus,
   matchesQuery,
@@ -77,6 +97,7 @@ import {
   type SortField,
   type StatusFilter,
 } from "@/lib/filters";
+import { downloadOrShareReceipt, printReceipt, type ReceiptData } from "@/lib/receipt-image";
 import { exportAllCustomers, exportStatement } from "@/lib/statement";
 
 const dataQuery = queryOptions({
@@ -606,7 +627,12 @@ type LastPaymentNotice = {
   loanId: string;
   customerName: string;
   phone: string | null;
+  pageRef: string | null;
+  receiptNo: string;
+  paymentMode: PaymentMode;
   amount: number;
+  lateFee: number;
+  waiver: number;
   paidOn: string;
   balanceAfter: number;
   note: string;
@@ -628,11 +654,14 @@ function Dashboard() {
   const [lastPayment, setLastPayment] = useState<LastPaymentNotice | null>(null);
   const [panel, setPanel] = useState<"" | "customer" | "loan" | "import">("");
   const [showAllFirms, setShowAllFirms] = useState(false);
+  const [showCollectionSheet, setShowCollectionSheet] = useState(false);
   const [payFor, setPayFor] = useState<string | null>(null);
   const [payPreset, setPayPreset] = useState<{ amount: number; note: string } | null>(null);
+  const [editingPayment, setEditingPayment] = useState<DeviceRepayment | null>(null);
   const [editingCustomer, setEditingCustomer] = useState<DeviceCustomer | null>(null);
   const [confirmDeleteCustomer, setConfirmDeleteCustomer] = useState(false);
   const [historyFor, setHistoryFor] = useState<string | null>(null);
+  const [historyTab, setHistoryTab] = useState<"payments" | "schedule" | "edit">("payments");
   const [confirmDeleteLoan, setConfirmDeleteLoan] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<StatusFilter>("All");
@@ -645,9 +674,11 @@ function Dashboard() {
     setPanel("");
     setPayFor(null);
     setPayPreset(null);
+    setEditingPayment(null);
     setEditingCustomer(null);
     setConfirmDeleteCustomer(false);
     setHistoryFor(null);
+    setHistoryTab("payments");
     setConfirmDeleteLoan(null);
   }
 
@@ -694,7 +725,7 @@ function Dashboard() {
   const all = firmData.loans.map((loan) => {
     const paid = firmData.repayments
       .filter((p) => p.loan_id === loan.id)
-      .reduce((s, p) => s + Number(p.amount), 0);
+      .reduce((s, p) => s + repaymentCredit(p), 0);
     const normalized = {
       ...loan,
       principal: Number(loan.principal),
@@ -823,11 +854,17 @@ function Dashboard() {
         ...loan,
         principal: Number(loan.principal),
         annual_rate: Number(loan.annual_rate),
+        page_ref: loan.page_ref,
+        collateral_note: loan.collateral_note,
       },
       firmData.repayments
         .filter((p) => p.loan_id === loan.id)
         .map((p) => ({
           amount: Number(p.amount),
+          waiver: p.waiver,
+          late_fee: p.late_fee,
+          payment_mode: p.payment_mode,
+          receipt_no: p.receipt_no,
           paid_on: p.paid_on,
           note: p.note,
         })),
@@ -1083,14 +1120,45 @@ function Dashboard() {
           />
         )}
 
+        {showCollectionSheet && (
+          <CollectionSheet
+            data={data}
+            onClose={() => setShowCollectionSheet(false)}
+            onMarkPaid={({ firmId, loanId, amount }) => {
+              setSelectedFirm(firmId);
+              setShowCollectionSheet(false);
+              openPay(loanId, { amount, note: "" });
+            }}
+          />
+        )}
+
         <div className="space-y-3 pt-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-display text-lg sm:text-xl">{firm.name} customers and loans</h2>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                aria-expanded={showCollectionSheet}
+                onClick={() => {
+                  setShowAllFirms(false);
+                  setShowCollectionSheet((v) => !v);
+                }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
+                  showCollectionSheet
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "border-accent bg-accent/20 text-foreground hover:bg-accent/35"
+                }`}
+              >
+                <CalendarCheck2 className="h-3 w-3" />
+                {showCollectionSheet ? "Hide today" : "Today’s sheet"}
+              </button>
               <button
                 type="button"
                 aria-expanded={showAllFirms}
-                onClick={() => setShowAllFirms((v) => !v)}
+                onClick={() => {
+                  setShowCollectionSheet(false);
+                  setShowAllFirms((v) => !v);
+                }}
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors ${
                   showAllFirms
                     ? "border-primary bg-primary text-primary-foreground"
@@ -1314,6 +1382,8 @@ function Dashboard() {
                     annual_rate: payload.annual_rate,
                     months: payload.months,
                     start_date: payload.start_date,
+                    page_ref: payload.page_ref,
+                    collateral_note: payload.collateral_note,
                   },
                   emis_paid: payload.emis_paid,
                 });
@@ -1341,41 +1411,82 @@ function Dashboard() {
               <p className="font-medium">
                 Saved {inr(lastPayment.amount)} from {lastPayment.customerName} on{" "}
                 {lastPayment.paidOn}
+                {lastPayment.receiptNo ? (
+                  <span className="ml-1.5 rounded border bg-card px-1.5 py-0.5 text-[10px] font-semibold">
+                    #{lastPayment.receiptNo}
+                  </span>
+                ) : null}
               </p>
               <p className="text-xs text-muted-foreground">
-                Remaining balance:{" "}
+                {PAYMENT_MODE_LABELS[lastPayment.paymentMode]}
+                {lastPayment.lateFee > 0 ? ` · Late fee ${inr(lastPayment.lateFee)}` : ""}
+                {lastPayment.waiver > 0 ? ` · Waiver ${inr(lastPayment.waiver)}` : ""} · Balance:{" "}
                 {lastPayment.balanceAfter <= 0 ? "₹0 (Closed)" : inr(lastPayment.balanceAfter)}
                 {lastPayment.note ? ` · ${lastPayment.note}` : ""}
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {whatsappReceiptUrl({
-                phone: lastPayment.phone,
-                firmName: firm.name,
-                customerName: lastPayment.customerName,
-                amount: lastPayment.amount,
-                paidOn: lastPayment.paidOn,
-                balance: lastPayment.balanceAfter,
-                note: lastPayment.note,
-              }) && (
-                <a
-                  href={whatsappReceiptUrl({
-                    phone: lastPayment.phone,
-                    firmName: firm.name,
-                    customerName: lastPayment.customerName,
-                    amount: lastPayment.amount,
-                    paidOn: lastPayment.paidOn,
-                    balance: lastPayment.balanceAfter,
-                    note: lastPayment.note,
-                  })!}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  WhatsApp receipt
-                </a>
-              )}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(() => {
+                const receiptData: ReceiptData = {
+                  firmName: firm.name,
+                  receiptNo: lastPayment.receiptNo,
+                  customerName: lastPayment.customerName,
+                  customerPhone: lastPayment.phone,
+                  pageRef: lastPayment.pageRef,
+                  paidOn: lastPayment.paidOn,
+                  amount: lastPayment.amount,
+                  lateFee: lastPayment.lateFee,
+                  waiver: lastPayment.waiver,
+                  paymentMode: lastPayment.paymentMode,
+                  balanceAfter: lastPayment.balanceAfter,
+                  note: lastPayment.note,
+                };
+                const waUrl = whatsappReceiptUrl({
+                  phone: lastPayment.phone,
+                  firmName: firm.name,
+                  customerName: lastPayment.customerName,
+                  amount: lastPayment.amount,
+                  paidOn: lastPayment.paidOn,
+                  balance: lastPayment.balanceAfter,
+                  note: lastPayment.note,
+                  receiptNo: lastPayment.receiptNo,
+                  paymentMode: lastPayment.paymentMode,
+                  lateFee: lastPayment.lateFee,
+                  waiver: lastPayment.waiver,
+                  pageRef: lastPayment.pageRef,
+                });
+                return (
+                  <>
+                    {waUrl && (
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WhatsApp
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void downloadOrShareReceipt(receiptData, true)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-input bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      Receipt PNG
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => printReceipt(receiptData)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-input bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted"
+                    >
+                      <Printer className="h-3.5 w-3.5" />
+                      PDF
+                    </button>
+                  </>
+                );
+              })()}
               <button
                 type="button"
                 disabled={run.isPending}
@@ -1386,7 +1497,7 @@ function Dashboard() {
                     setLastPayment(null);
                   });
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-lg border border-input bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
               >
                 <Undo2 className="h-3.5 w-3.5" />
                 Undo
@@ -1480,112 +1591,62 @@ function Dashboard() {
         )}
 
         {activePayLoan && (
-          <section className="rounded-2xl border border-primary/30 bg-card p-4 shadow-sm sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="font-display text-lg">
-                  {payPreset?.note === "Full settlement" ? "Settle loan" : "Record payment"} —{" "}
-                  {custName(activePayLoan.loan.customer_id)}
-                </h3>
-                <p className="text-xs text-muted-foreground">
-                  EMI {inr(activePayLoan.s.emi)} · Balance {inr(activePayLoan.s.balance)}
-                  {activePayLoan.s.overdue > 0 ? ` · Overdue ${inr(activePayLoan.s.overdue)}` : ""}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                {activePayLoan.s.balance > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setPayPreset({
-                        amount: Math.round(activePayLoan.s.balance),
-                        note: "Full settlement",
-                      })
-                    }
-                    className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary"
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    Settle full balance ({inr(activePayLoan.s.balance)})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayFor(null);
-                    setPayPreset(null);
-                  }}
-                  className="text-xs text-muted-foreground underline"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-            <form
-              key={`${activePayLoan.loan.id}:${payPreset?.amount ?? "emi"}:${payPreset?.note ?? ""}`}
-              className="mt-3 flex flex-wrap items-end gap-3"
-              onSubmit={(e) => {
-                const g = form(e);
-                const amount = Number(g("amount"));
-                const paidOn = g("date");
-                const note = g("note");
-                const cust = byId.get(activePayLoan.loan.customer_id);
-                const balanceAfter = Math.max(0, activePayLoan.s.balance - amount);
-                run.mutate(async () => {
-                  const res = await savePayment({
-                    firm_id: firm.id,
-                    data: { loan_id: activePayLoan.loan.id, amount, paid_on: paidOn, note },
-                  });
-                  setLastPayment({
-                    id: res.id,
-                    loanId: activePayLoan.loan.id,
-                    customerName: cust?.name ?? "Customer",
-                    phone: cust?.phone ?? null,
-                    amount,
-                    paidOn,
-                    balanceAfter,
-                    note,
-                  });
+          <PaymentFormPanel
+            key={`${activePayLoan.loan.id}:${payPreset?.amount ?? "emi"}:${payPreset?.note ?? ""}`}
+            title={`${payPreset?.note === "Full settlement" ? "Settle loan" : "Record payment"} — ${custName(activePayLoan.loan.customer_id)}`}
+            subtitle={`EMI ${inr(activePayLoan.s.emi)} · Balance ${inr(activePayLoan.s.balance)}${activePayLoan.s.overdue > 0 ? ` · Overdue ${inr(activePayLoan.s.overdue)}` : ""}`}
+            defaultAmount={payPreset?.amount ?? activePayLoan.s.emi}
+            defaultReceiptNo={nextReceiptNumber(
+              firm.name,
+              firmData.repayments,
+              new Date().toISOString().slice(0, 10),
+            )}
+            defaultNote={payPreset?.note ?? ""}
+            settleBalance={activePayLoan.s.balance}
+            submitLabel={
+              payPreset?.note === "Full settlement" ? "Confirm settlement" : "Save payment"
+            }
+            busy={run.isPending}
+            onCancel={() => {
+              setPayFor(null);
+              setPayPreset(null);
+            }}
+            onSubmit={(payload) => {
+              const cust = byId.get(activePayLoan.loan.customer_id);
+              const totalCredit = payload.amount + payload.waiver;
+              const balanceAfter = Math.max(0, activePayLoan.s.balance - totalCredit);
+              run.mutate(async () => {
+                const res = await savePayment({
+                  firm_id: firm.id,
+                  data: {
+                    loan_id: activePayLoan.loan.id,
+                    amount: payload.amount,
+                    paid_on: payload.paid_on,
+                    note: payload.note,
+                    payment_mode: payload.payment_mode,
+                    receipt_no: payload.receipt_no,
+                    late_fee: payload.late_fee > 0 ? payload.late_fee : null,
+                    waiver: payload.waiver > 0 ? payload.waiver : null,
+                  },
                 });
-              }}
-            >
-              <label className="min-w-0 flex-1 text-sm max-sm:basis-[45%]">
-                Amount (₹)
-                <input
-                  name="amount"
-                  type="number"
-                  min="1"
-                  required
-                  defaultValue={Math.round(payPreset?.amount ?? activePayLoan.s.emi)}
-                  className={field}
-                />
-              </label>
-              <label className="min-w-0 flex-1 text-sm max-sm:basis-[45%]">
-                Date
-                <input
-                  name="date"
-                  type="date"
-                  required
-                  defaultValue={new Date().toISOString().slice(0, 10)}
-                  className={field}
-                />
-              </label>
-              <label className="min-w-0 flex-[2] text-sm max-sm:basis-full">
-                Note
-                <input
-                  name="note"
-                  defaultValue={payPreset?.note ?? ""}
-                  placeholder="Receipt no. / UPI / Cash"
-                  className={field}
-                />
-              </label>
-              <button
-                disabled={run.isPending}
-                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground max-sm:w-full disabled:opacity-50"
-              >
-                {payPreset?.note === "Full settlement" ? "Confirm settlement" : "Save payment"}
-              </button>
-            </form>
-          </section>
+                setLastPayment({
+                  id: res.id,
+                  loanId: activePayLoan.loan.id,
+                  customerName: cust?.name ?? "Customer",
+                  phone: cust?.phone ?? null,
+                  pageRef: activePayLoan.loan.page_ref || cust?.page_ref || null,
+                  receiptNo: res.receipt_no,
+                  paymentMode: payload.payment_mode,
+                  amount: payload.amount,
+                  lateFee: payload.late_fee,
+                  waiver: payload.waiver,
+                  paidOn: payload.paid_on,
+                  balanceAfter,
+                  note: payload.note,
+                });
+              });
+            }}
+          />
         )}
 
         {activeHistoryLoan && (
@@ -1593,121 +1654,301 @@ function Dashboard() {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="font-display text-lg">
-                  Payment history — {custName(activeHistoryLoan.loan.customer_id)}
+                  {custName(activeHistoryLoan.loan.customer_id)}
+                  {(activeHistoryLoan.loan.page_ref ||
+                    byId.get(activeHistoryLoan.loan.customer_id)?.page_ref) && (
+                    <span className="ml-2 rounded border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-medium text-muted-foreground">
+                      Ref:{" "}
+                      {activeHistoryLoan.loan.page_ref ||
+                        byId.get(activeHistoryLoan.loan.customer_id)?.page_ref}
+                    </span>
+                  )}
                 </h3>
-                <p className="text-xs text-muted-foreground tabular-nums">
+                <p className="text-xs tabular-nums text-muted-foreground">
                   Principal {inr(activeHistoryLoan.split.totalPrincipal)} · Interest{" "}
-                  {inr(activeHistoryLoan.split.totalInterest)} · Paid{" "}
+                  {inr(activeHistoryLoan.split.totalInterest)} · Credited{" "}
                   {inr(activeHistoryLoan.s.paid)} (P {inr(activeHistoryLoan.split.paidPrincipal)} ·
                   I {inr(activeHistoryLoan.split.paidInterest)}) · Balance{" "}
                   {inr(activeHistoryLoan.s.balance)}
                 </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {confirmDeleteLoan === activeHistoryLoan.loan.id ? (
-                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-1 text-xs">
-                    <span className="text-destructive">Delete loan &amp; all payments?</span>
-                    <button
-                      type="button"
-                      disabled={run.isPending}
-                      onClick={() => {
-                        const loanId = activeHistoryLoan.loan.id;
-                        run.mutate(() => deleteLoan({ firm_id: firm.id, id: loanId }));
-                      }}
-                      className="rounded bg-destructive px-2 py-0.5 font-medium text-destructive-foreground"
-                    >
-                      Yes, delete
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteLoan(null)}
-                      className="underline"
-                    >
-                      Keep
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteLoan(activeHistoryLoan.loan.id)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-2.5 py-1 text-xs font-medium text-destructive hover:bg-destructive/5"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    Delete loan
-                  </button>
+                {activeHistoryLoan.loan.collateral_note && (
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Item: {activeHistoryLoan.loan.collateral_note}
+                  </p>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHistoryFor(null);
-                    setConfirmDeleteLoan(null);
-                  }}
-                  className="text-xs text-muted-foreground underline"
-                >
-                  Close
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setHistoryFor(null);
+                  setEditingPayment(null);
+                  setConfirmDeleteLoan(null);
+                }}
+                className="text-xs text-muted-foreground underline"
+              >
+                Close
+              </button>
             </div>
 
-            {activeHistoryPayments.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
-            ) : (
-              <ul className="divide-y rounded-xl border bg-background">
-                {activeHistoryPayments.map((p) => {
-                  const cust = byId.get(activeHistoryLoan.loan.customer_id);
-                  const receipt = whatsappReceiptUrl({
-                    phone: cust?.phone,
-                    firmName: firm.name,
-                    customerName: cust?.name ?? "Customer",
-                    amount: Number(p.amount),
-                    paidOn: p.paid_on,
-                    balance: activeHistoryLoan.s.balance,
-                    note: p.note,
-                  });
-                  return (
-                    <li
-                      key={p.id}
-                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
-                    >
-                      <div className="min-w-0">
-                        <p className="font-medium tabular-nums">
-                          {inr(Number(p.amount))}{" "}
-                          <span className="text-xs font-normal text-muted-foreground">
-                            on {p.paid_on}
-                          </span>
-                        </p>
-                        {p.note && (
-                          <p className="truncate text-xs text-muted-foreground">{p.note}</p>
-                        )}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {receipt && (
-                          <a
-                            href={receipt}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300"
-                          >
-                            <MessageCircle className="h-3 w-3" />
-                            Receipt
-                          </a>
-                        )}
-                        <button
-                          type="button"
-                          disabled={run.isPending}
-                          onClick={() => {
-                            run.mutate(() => deleteRepayment({ firm_id: firm.id, id: p.id }));
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            <div className="flex flex-wrap gap-1.5 border-b pb-2">
+              {(
+                [
+                  ["payments", `Payments (${activeHistoryPayments.length})`],
+                  ["schedule", "EMI Schedule"],
+                  ["edit", "Edit Loan"],
+                ] as const
+              ).map(([tab, label]) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => {
+                    setHistoryTab(tab);
+                    setEditingPayment(null);
+                    setConfirmDeleteLoan(null);
+                  }}
+                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                    historyTab === tab
+                      ? "bg-primary text-primary-foreground"
+                      : "border bg-background hover:bg-muted"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {historyTab === "payments" && (
+              <div className="space-y-3">
+                {editingPayment && editingPayment.loan_id === activeHistoryLoan.loan.id && (
+                  <PaymentFormPanel
+                    key={editingPayment.id}
+                    title={`Edit payment ${editingPayment.receipt_no ? `#${editingPayment.receipt_no}` : ""}`}
+                    subtitle={`Originally recorded on ${editingPayment.paid_on}`}
+                    defaultAmount={Number(editingPayment.amount)}
+                    defaultDate={editingPayment.paid_on}
+                    defaultMode={editingPayment.payment_mode}
+                    defaultReceiptNo={editingPayment.receipt_no}
+                    defaultLateFee={editingPayment.late_fee}
+                    defaultWaiver={editingPayment.waiver}
+                    defaultNote={editingPayment.note}
+                    submitLabel="Save payment changes"
+                    busy={run.isPending}
+                    onCancel={() => setEditingPayment(null)}
+                    onSubmit={(payload) => {
+                      const paymentId = editingPayment.id;
+                      const loanId = editingPayment.loan_id;
+                      run.mutate(async () => {
+                        await updateRepayment({
+                          firm_id: firm.id,
+                          id: paymentId,
+                          data: {
+                            loan_id: loanId,
+                            amount: payload.amount,
+                            paid_on: payload.paid_on,
+                            note: payload.note,
+                            payment_mode: payload.payment_mode,
+                            receipt_no: payload.receipt_no,
+                            late_fee: payload.late_fee > 0 ? payload.late_fee : null,
+                            waiver: payload.waiver > 0 ? payload.waiver : null,
+                          },
+                        });
+                        setEditingPayment(null);
+                      });
+                    }}
+                  />
+                )}
+
+                {activeHistoryPayments.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No payments recorded yet.</p>
+                ) : (
+                  <ul className="divide-y rounded-xl border bg-background">
+                    {activeHistoryPayments.map((p) => {
+                      const cust = byId.get(activeHistoryLoan.loan.customer_id);
+                      const receiptData: ReceiptData = {
+                        firmName: firm.name,
+                        receiptNo: p.receipt_no,
+                        customerName: cust?.name ?? "Customer",
+                        customerPhone: cust?.phone,
+                        pageRef: activeHistoryLoan.loan.page_ref || cust?.page_ref || null,
+                        paidOn: p.paid_on,
+                        amount: Number(p.amount),
+                        lateFee: p.late_fee,
+                        waiver: p.waiver,
+                        paymentMode: p.payment_mode,
+                        balanceAfter: activeHistoryLoan.s.balance,
+                        note: p.note,
+                      };
+                      const waUrl = whatsappReceiptUrl({
+                        phone: cust?.phone,
+                        firmName: firm.name,
+                        customerName: cust?.name ?? "Customer",
+                        amount: Number(p.amount),
+                        paidOn: p.paid_on,
+                        balance: activeHistoryLoan.s.balance,
+                        note: p.note,
+                        receiptNo: p.receipt_no,
+                        paymentMode: p.payment_mode,
+                        lateFee: p.late_fee,
+                        waiver: p.waiver,
+                        pageRef: activeHistoryLoan.loan.page_ref || cust?.page_ref || null,
+                      });
+                      return (
+                        <li
+                          key={p.id}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-sm"
                         >
-                          <Undo2 className="h-3 w-3" />
-                          Undo
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                          <div className="min-w-0">
+                            <p className="font-medium tabular-nums">
+                              {inr(Number(p.amount))}{" "}
+                              <span className="text-xs font-normal text-muted-foreground">
+                                on {p.paid_on}
+                              </span>
+                              {p.receipt_no && (
+                                <span className="ml-1.5 rounded border bg-muted px-1 py-0.5 text-[10px] font-medium">
+                                  #{p.receipt_no}
+                                </span>
+                              )}
+                              {p.payment_mode && (
+                                <span className="ml-1 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-semibold text-primary">
+                                  {PAYMENT_MODE_LABELS[p.payment_mode]}
+                                </span>
+                              )}
+                            </p>
+                            {((p.late_fee ?? 0) > 0 || (p.waiver ?? 0) > 0 || p.note) && (
+                              <p className="truncate text-xs text-muted-foreground">
+                                {[
+                                  (p.late_fee ?? 0) > 0
+                                    ? `Late fee ${inr(Number(p.late_fee))}`
+                                    : "",
+                                  (p.waiver ?? 0) > 0 ? `Waiver ${inr(Number(p.waiver))}` : "",
+                                  p.note ?? "",
+                                ]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex shrink-0 flex-wrap items-center gap-1">
+                            {waUrl && (
+                              <a
+                                href={waUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                aria-label="WhatsApp receipt"
+                                className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-800 dark:text-emerald-300"
+                              >
+                                <MessageCircle className="h-3 w-3" />
+                                WA
+                              </a>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void downloadOrShareReceipt(receiptData, true)}
+                              title="Share or save PNG receipt"
+                              className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted"
+                            >
+                              <Share2 className="h-3 w-3" />
+                              PNG
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => printReceipt(receiptData)}
+                              title="Print or save PDF receipt"
+                              className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted"
+                            >
+                              <Printer className="h-3 w-3" />
+                              PDF
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPayment(p)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              disabled={run.isPending}
+                              onClick={() => {
+                                run.mutate(() => deleteRepayment({ firm_id: firm.id, id: p.id }));
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg border border-input px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+                            >
+                              <Undo2 className="h-3 w-3" />
+                              Undo
+                            </button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {historyTab === "schedule" && (
+              <EmiScheduleView
+                rows={buildEmiSchedule(
+                  {
+                    ...activeHistoryLoan.loan,
+                    principal: Number(activeHistoryLoan.loan.principal),
+                    annual_rate: Number(activeHistoryLoan.loan.annual_rate),
+                  },
+                  activeHistoryPayments.map((p) => ({
+                    amount: Number(p.amount),
+                    waiver: p.waiver,
+                    paid_on: p.paid_on,
+                  })),
+                )}
+              />
+            )}
+
+            {historyTab === "edit" && (
+              <div className="space-y-4">
+                <EditLoanPanel
+                  loan={activeHistoryLoan.loan}
+                  busy={run.isPending}
+                  onSave={(payload) => {
+                    const loanId = activeHistoryLoan.loan.id;
+                    run.mutate(() => updateLoan({ firm_id: firm.id, id: loanId, data: payload }));
+                  }}
+                />
+                <div className="border-t pt-3">
+                  {confirmDeleteLoan === activeHistoryLoan.loan.id ? (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs">
+                      <span className="text-destructive">Delete loan &amp; all payments?</span>
+                      <button
+                        type="button"
+                        disabled={run.isPending}
+                        onClick={() => {
+                          const loanId = activeHistoryLoan.loan.id;
+                          run.mutate(() => deleteLoan({ firm_id: firm.id, id: loanId }));
+                        }}
+                        className="rounded bg-destructive px-2.5 py-1 font-medium text-destructive-foreground"
+                      >
+                        Yes, delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteLoan(null)}
+                        className="underline"
+                      >
+                        Keep
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteLoan(activeHistoryLoan.loan.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-destructive/30 px-3 py-1.5 text-xs font-medium text-destructive hover:bg-destructive/5"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete loan
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </section>
         )}
@@ -1803,15 +2044,20 @@ function Dashboard() {
                         <td className="px-3.5 py-3">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="font-medium">{customer.name}</span>
-                            {customer.page_ref && (
+                            {(loan.page_ref || customer.page_ref) && (
                               <span className="rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
-                                Ref: {customer.page_ref}
+                                Ref: {loan.page_ref || customer.page_ref}
                               </span>
                             )}
                           </div>
                           <div className="text-xs text-muted-foreground">
                             from {loan.start_date} · {Number(loan.annual_rate)}% · {loan.months} mo
                           </div>
+                          {loan.collateral_note && (
+                            <div className="text-[11px] text-muted-foreground">
+                              Item: {loan.collateral_note}
+                            </div>
+                          )}
                           {nextDue && rowStatus !== "Closed" && (
                             <div className="text-[11px] text-foreground/75">
                               Next due: {nextDue}

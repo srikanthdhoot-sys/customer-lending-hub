@@ -1,16 +1,18 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// - Collection /firms/{firmId}: ownerId (string, immutable, == auth.uid, <= 128), name (string, 1..200), created_at (string, immutable, 1..64)
-// - Collection /customers/{customerId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), name (string, 1..200), phone (string|null, <= 300), address (string|null, <= 300), optional page_ref (string|null, <= 100), optional alt_phone (string|null, <= 100), optional id_proof (string|null, <= 200), optional guarantor_name (string|null, <= 200), optional guarantor_phone (string|null, <= 100), optional notes (string|null, <= 500), created_at (string, immutable, 1..64)
-// - Collection /loans/{loanId}: ownerId (string, immutable, == auth.uid, <= 128), customer_id (string, immutable, <= 128, refs /customers/{customerId}), principal (number, > 0 && <= 1e12), annual_rate (number, >= 0 && <= 1000), months (int, 1..1200), start_date (string, YYYY-MM-DD), created_at (string, immutable, 1..64)
-// - Collection /repayments/{repaymentId}: ownerId (string, immutable, == auth.uid, <= 128), loan_id (string, immutable, <= 128, refs /loans/{loanId}), amount (number, > 0 && <= 1e12), paid_on (string, YYYY-MM-DD), note (string|null, <= 300), created_at (string, immutable, 1..64)
+// - Collection /firms/{firmId}: ownerId (string, immutable, == auth.uid, <= 128), name (string, 1..200), optional opening_cash (number|null, >= 0 && <= 1e12), created_at (string, immutable, 1..64)
+// - Collection /customers/{customerId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), name (string, 1..200), phone (string|null, <= 300), address (string|null, <= 300), optional page_ref (<= 100), optional alt_phone (<= 100), optional id_proof (<= 200), optional guarantor_name (<= 200), optional guarantor_phone (<= 100), optional notes (<= 500), created_at (string, immutable, 1..64)
+// - Collection /loans/{loanId}: ownerId (string, immutable, == auth.uid, <= 128), customer_id (string, immutable, <= 128, refs /customers/{customerId}), principal (number, > 0 && <= 1e12), annual_rate (number, >= 0 && <= 1000), months (int, 1..1200), start_date (string, YYYY-MM-DD), optional page_ref (string|null, <= 100), optional collateral_note (string|null, <= 300), created_at (string, immutable, 1..64)
+// - Collection /repayments/{repaymentId}: ownerId (string, immutable, == auth.uid, <= 128), loan_id (string, immutable, <= 128, refs /loans/{loanId}), amount (number, > 0 && <= 1e12), paid_on (string, YYYY-MM-DD), note (string|null, <= 300), optional payment_mode ('cash'|'upi'|'bank'|null), optional receipt_no (string|null, <= 64), optional late_fee (number|null, >= 0 && <= 1e12), optional waiver (number|null, >= 0 && <= 1e12), created_at (string, immutable, 1..64)
+// - Collection /expenses/{expenseId}: ownerId (string, immutable, == auth.uid, <= 128), firm_id (string, immutable, <= 128, refs /firms/{firmId}), amount (number, > 0 && <= 1e12), spent_on (string, YYYY-MM-DD), category (string, 1..64), optional payment_mode ('cash'|'upi'|'bank'|null), note (string|null, <= 300), created_at (string, immutable, 1..64)
 //
 // Access Matrix:
 // - /firms/{firmId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidFirm; update: ownerId == request.auth.uid && isValidFirm && immutable(ownerId, created_at)
 // - /customers/{customerId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidCustomer && parent firm owned by auth.uid; update: ownerId == request.auth.uid && isValidCustomer && immutable(ownerId, firm_id, created_at)
 // - /loans/{loanId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidLoan && parent customer owned by auth.uid; update: ownerId == request.auth.uid && isValidLoan && immutable(ownerId, customer_id, created_at)
 // - /repayments/{repaymentId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidRepayment && parent loan owned by auth.uid; update: ownerId == request.auth.uid && isValidRepayment && immutable(ownerId, loan_id, created_at)
+// - /expenses/{expenseId} -> get/list/delete: ownerId == request.auth.uid; create: ownerId == request.auth.uid && isValidExpense && parent firm owned by auth.uid; update: ownerId == request.auth.uid && isValidExpense && immutable(ownerId, firm_id, created_at)
 // - All other paths: denied by default.
 
 service cloud.firestore {
@@ -32,11 +34,11 @@ service cloud.firestore {
     }
 
     function isValidId(value) {
-      return value is string && value.size() >= 1 && value.size() <= 128;
+      return value is string && value.size() >= 1 && value.size() <= 128 && value.matches("^[A-Za-z0-9_-]+$");
     }
 
     function isValidIsoDate(value) {
-      return value is string && value.size() == 10 && value.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+      return value is string && value.size() == 10 && value.matches("^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$");
     }
 
     function isValidTimestampString(value) {
@@ -51,11 +53,20 @@ service cloud.firestore {
       return !(key in data) || isNullableString(data[key], maxLen);
     }
 
+    function isOptionalNonNegNumber(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is number && data[key] >= 0 && data[key] <= 1000000000000);
+    }
+
+    function isOptionalPaymentMode(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key] in ['cash', 'upi', 'bank']);
+    }
+
     function isValidFirm(data) {
       return data.keys().hasAll(['ownerId', 'name', 'created_at'])
-        && data.keys().hasOnly(['ownerId', 'name', 'created_at'])
+        && data.keys().hasOnly(['ownerId', 'name', 'opening_cash', 'created_at'])
         && isValidId(data.ownerId)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.name is string && data.name.trim().size() >= 1 && data.name.size() <= 200
+        && isOptionalNonNegNumber(data, 'opening_cash')
         && isValidTimestampString(data.created_at);
     }
 
@@ -77,7 +88,7 @@ service cloud.firestore {
         ])
         && isValidId(data.ownerId)
         && isValidId(data.firm_id)
-        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.name is string && data.name.trim().size() >= 1 && data.name.size() <= 200
         && isNullableString(data.phone, 300)
         && isNullableString(data.address, 300)
         && isOptionalNullableString(data, 'page_ref', 100)
@@ -91,23 +102,72 @@ service cloud.firestore {
 
     function isValidLoan(data) {
       return data.keys().hasAll(['ownerId', 'customer_id', 'principal', 'annual_rate', 'months', 'start_date', 'created_at'])
-        && data.keys().hasOnly(['ownerId', 'customer_id', 'principal', 'annual_rate', 'months', 'start_date', 'created_at'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'customer_id',
+          'principal',
+          'annual_rate',
+          'months',
+          'start_date',
+          'page_ref',
+          'collateral_note',
+          'created_at'
+        ])
         && isValidId(data.ownerId)
         && isValidId(data.customer_id)
         && data.principal is number && data.principal > 0 && data.principal <= 1000000000000
         && data.annual_rate is number && data.annual_rate >= 0 && data.annual_rate <= 1000
         && data.months is int && data.months >= 1 && data.months <= 1200
         && isValidIsoDate(data.start_date)
+        && isOptionalNullableString(data, 'page_ref', 100)
+        && isOptionalNullableString(data, 'collateral_note', 300)
         && isValidTimestampString(data.created_at);
     }
 
     function isValidRepayment(data) {
       return data.keys().hasAll(['ownerId', 'loan_id', 'amount', 'paid_on', 'note', 'created_at'])
-        && data.keys().hasOnly(['ownerId', 'loan_id', 'amount', 'paid_on', 'note', 'created_at'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'loan_id',
+          'amount',
+          'paid_on',
+          'note',
+          'payment_mode',
+          'receipt_no',
+          'late_fee',
+          'waiver',
+          'created_at'
+        ])
         && isValidId(data.ownerId)
         && isValidId(data.loan_id)
         && data.amount is number && data.amount > 0 && data.amount <= 1000000000000
         && isValidIsoDate(data.paid_on)
+        && isNullableString(data.note, 300)
+        && isOptionalPaymentMode(data, 'payment_mode')
+        && isOptionalNullableString(data, 'receipt_no', 64)
+        && isOptionalNonNegNumber(data, 'late_fee')
+        && isOptionalNonNegNumber(data, 'waiver')
+        && isValidTimestampString(data.created_at);
+    }
+
+    function isValidExpense(data) {
+      return data.keys().hasAll(['ownerId', 'firm_id', 'amount', 'spent_on', 'category', 'note', 'created_at'])
+        && data.keys().hasOnly([
+          'ownerId',
+          'firm_id',
+          'amount',
+          'spent_on',
+          'category',
+          'payment_mode',
+          'note',
+          'created_at'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.firm_id)
+        && data.amount is number && data.amount > 0 && data.amount <= 1000000000000
+        && isValidIsoDate(data.spent_on)
+        && data.category is string && data.category.trim().size() >= 1 && data.category.size() <= 64
+        && isOptionalPaymentMode(data, 'payment_mode')
         && isNullableString(data.note, 300)
         && isValidTimestampString(data.created_at);
     }
@@ -163,6 +223,16 @@ service cloud.firestore {
       allow update: if isDocOwner()
         && isValidRepayment(request.resource.data)
         && areImmutableFieldsUnchanged(['ownerId', 'loan_id', 'created_at']);
+    }
+
+    match /expenses/{expenseId} {
+      allow get, list, delete: if isDocOwner();
+      allow create: if isNewDocOwner()
+        && isValidExpense(request.resource.data)
+        && ownsFirmAfter(request.resource.data.firm_id);
+      allow update: if isDocOwner()
+        && isValidExpense(request.resource.data)
+        && areImmutableFieldsUnchanged(['ownerId', 'firm_id', 'created_at']);
     }
   }
 }

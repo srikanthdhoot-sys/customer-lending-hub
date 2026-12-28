@@ -5,21 +5,10 @@
       "description": "A lending firm book owned by a single signed-in Google user (e.g., RF, RFC, ALF).",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the owning user.",
-          "maxLength": 128
-        },
-        "name": {
-          "type": "string",
-          "description": "Firm display name.",
-          "maxLength": 200
-        },
-        "created_at": {
-          "type": "string",
-          "description": "ISO timestamp when the firm was created.",
-          "maxLength": 64
-        }
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owning user.", "maxLength": 128 },
+        "name": { "type": "string", "description": "Firm display name.", "maxLength": 200 },
+        "opening_cash": { "type": ["number", "null"], "description": "Optional opening cash balance in INR (>= 0)." },
+        "created_at": { "type": "string", "description": "ISO timestamp when the firm was created.", "maxLength": 64 }
       },
       "required": ["ownerId", "name", "created_at"]
     },
@@ -28,66 +17,18 @@
       "description": "A borrower belonging to one firm owned by the signed-in user.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the owning user.",
-          "maxLength": 128
-        },
-        "firm_id": {
-          "type": "string",
-          "description": "Document ID of the owning Firm.",
-          "maxLength": 128
-        },
-        "name": {
-          "type": "string",
-          "description": "Customer full name.",
-          "maxLength": 200
-        },
-        "phone": {
-          "type": ["string", "null"],
-          "description": "Customer phone number.",
-          "maxLength": 300
-        },
-        "address": {
-          "type": ["string", "null"],
-          "description": "Customer address or city.",
-          "maxLength": 300
-        },
-        "page_ref": {
-          "type": ["string", "null"],
-          "description": "Optional physical ledger book / page reference.",
-          "maxLength": 100
-        },
-        "alt_phone": {
-          "type": ["string", "null"],
-          "description": "Optional alternate phone number.",
-          "maxLength": 100
-        },
-        "id_proof": {
-          "type": ["string", "null"],
-          "description": "Optional ID proof reference (e.g., last 4 digits of Aadhaar or PAN).",
-          "maxLength": 200
-        },
-        "guarantor_name": {
-          "type": ["string", "null"],
-          "description": "Optional guarantor or reference person name.",
-          "maxLength": 200
-        },
-        "guarantor_phone": {
-          "type": ["string", "null"],
-          "description": "Optional guarantor phone number.",
-          "maxLength": 100
-        },
-        "notes": {
-          "type": ["string", "null"],
-          "description": "Optional notes or remarks about the borrower.",
-          "maxLength": 500
-        },
-        "created_at": {
-          "type": "string",
-          "description": "ISO timestamp when the customer was created.",
-          "maxLength": 64
-        }
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owning user.", "maxLength": 128 },
+        "firm_id": { "type": "string", "description": "Document ID of the owning Firm.", "maxLength": 128 },
+        "name": { "type": "string", "description": "Customer full name.", "maxLength": 200 },
+        "phone": { "type": ["string", "null"], "description": "Customer phone number.", "maxLength": 300 },
+        "address": { "type": ["string", "null"], "description": "Customer address or city.", "maxLength": 300 },
+        "page_ref": { "type": ["string", "null"], "description": "Optional physical ledger book / page reference.", "maxLength": 100 },
+        "alt_phone": { "type": ["string", "null"], "description": "Optional alternate phone number.", "maxLength": 100 },
+        "id_proof": { "type": ["string", "null"], "description": "Optional ID proof reference.", "maxLength": 200 },
+        "guarantor_name": { "type": ["string", "null"], "description": "Optional guarantor or reference person name.", "maxLength": 200 },
+        "guarantor_phone": { "type": ["string", "null"], "description": "Optional guarantor phone number.", "maxLength": 100 },
+        "notes": { "type": ["string", "null"], "description": "Optional notes or remarks about the borrower.", "maxLength": 500 },
+        "created_at": { "type": "string", "description": "ISO timestamp when the customer was created.", "maxLength": 64 }
       },
       "required": ["ownerId", "firm_id", "name", "phone", "address", "created_at"]
     },
@@ -96,39 +37,15 @@
       "description": "A flat simple-interest loan linked to one customer owned by the signed-in user.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the owning user.",
-          "maxLength": 128
-        },
-        "customer_id": {
-          "type": "string",
-          "description": "Document ID of the borrower Customer.",
-          "maxLength": 128
-        },
-        "principal": {
-          "type": "number",
-          "description": "Loan principal amount in INR (positive)."
-        },
-        "annual_rate": {
-          "type": "number",
-          "description": "Annual flat simple-interest rate percentage (>= 0)."
-        },
-        "months": {
-          "type": "number",
-          "description": "Loan tenure in whole months (>= 1)."
-        },
-        "start_date": {
-          "type": "string",
-          "description": "Loan issue date in YYYY-MM-DD format.",
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "created_at": {
-          "type": "string",
-          "description": "ISO timestamp when the loan was created.",
-          "maxLength": 64
-        }
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owning user.", "maxLength": 128 },
+        "customer_id": { "type": "string", "description": "Document ID of the borrower Customer.", "maxLength": 128 },
+        "principal": { "type": "number", "description": "Loan principal amount in INR (positive)." },
+        "annual_rate": { "type": "number", "description": "Annual flat simple-interest rate percentage (>= 0)." },
+        "months": { "type": "number", "description": "Loan tenure in whole months (>= 1)." },
+        "start_date": { "type": "string", "description": "Loan issue date in YYYY-MM-DD format.", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "page_ref": { "type": ["string", "null"], "description": "Optional loan-level ledger page reference.", "maxLength": 100 },
+        "collateral_note": { "type": ["string", "null"], "description": "Optional device/vehicle/collateral note (IMEI, serial, etc.).", "maxLength": 300 },
+        "created_at": { "type": "string", "description": "ISO timestamp when the loan was created.", "maxLength": 64 }
       },
       "required": ["ownerId", "customer_id", "principal", "annual_rate", "months", "start_date", "created_at"]
     },
@@ -137,56 +54,41 @@
       "description": "A repayment installment linked to one loan owned by the signed-in user.",
       "type": "object",
       "properties": {
-        "ownerId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the owning user.",
-          "maxLength": 128
-        },
-        "loan_id": {
-          "type": "string",
-          "description": "Document ID of the parent Loan.",
-          "maxLength": 128
-        },
-        "amount": {
-          "type": "number",
-          "description": "Repayment amount in INR (positive)."
-        },
-        "paid_on": {
-          "type": "string",
-          "description": "Payment date in YYYY-MM-DD format.",
-          "maxLength": 10,
-          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
-        },
-        "note": {
-          "type": ["string", "null"],
-          "description": "Optional receipt or note reference.",
-          "maxLength": 300
-        },
-        "created_at": {
-          "type": "string",
-          "description": "ISO timestamp when the repayment was created.",
-          "maxLength": 64
-        }
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owning user.", "maxLength": 128 },
+        "loan_id": { "type": "string", "description": "Document ID of the parent Loan.", "maxLength": 128 },
+        "amount": { "type": "number", "description": "Cash/UPI/bank amount received in INR (positive)." },
+        "paid_on": { "type": "string", "description": "Payment date in YYYY-MM-DD format.", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "note": { "type": ["string", "null"], "description": "Optional note reference.", "maxLength": 300 },
+        "payment_mode": { "type": ["string", "null"], "description": "Payment mode: cash, upi, or bank." },
+        "receipt_no": { "type": ["string", "null"], "description": "Optional sequential receipt number (e.g., RF-2026-0001).", "maxLength": 64 },
+        "late_fee": { "type": ["number", "null"], "description": "Optional late fee/penalty collected in INR (>= 0)." },
+        "waiver": { "type": ["number", "null"], "description": "Optional settlement discount/waiver applied to loan balance in INR (>= 0)." },
+        "created_at": { "type": "string", "description": "ISO timestamp when the repayment was created.", "maxLength": 64 }
       },
       "required": ["ownerId", "loan_id", "amount", "paid_on", "note", "created_at"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "An operating expense linked to one firm owned by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "description": "Firebase Auth UID of the owning user.", "maxLength": 128 },
+        "firm_id": { "type": "string", "description": "Document ID of the owning Firm.", "maxLength": 128 },
+        "amount": { "type": "number", "description": "Expense amount in INR (positive)." },
+        "spent_on": { "type": "string", "description": "Expense date in YYYY-MM-DD format.", "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "category": { "type": "string", "description": "Expense category.", "maxLength": 64 },
+        "payment_mode": { "type": ["string", "null"], "description": "Payment mode: cash, upi, or bank." },
+        "note": { "type": ["string", "null"], "description": "Optional expense note.", "maxLength": 300 },
+        "created_at": { "type": "string", "description": "ISO timestamp when the expense was created.", "maxLength": 64 }
+      },
+      "required": ["ownerId", "firm_id", "amount", "spent_on", "category", "note", "created_at"]
     }
   },
   "firestore": {
-    "/firms/{firmId}": {
-      "schema": "Firm",
-      "description": "Owner-scoped lending firms."
-    },
-    "/customers/{customerId}": {
-      "schema": "Customer",
-      "description": "Owner-scoped borrower records linked to firms."
-    },
-    "/loans/{loanId}": {
-      "schema": "Loan",
-      "description": "Owner-scoped flat simple-interest loans linked to customers."
-    },
-    "/repayments/{repaymentId}": {
-      "schema": "Repayment",
-      "description": "Owner-scoped repayment records linked to loans."
-    }
+    "/firms/{firmId}": { "schema": "Firm", "description": "Owner-scoped lending firms." },
+    "/customers/{customerId}": { "schema": "Customer", "description": "Owner-scoped borrower records linked to firms." },
+    "/loans/{loanId}": { "schema": "Loan", "description": "Owner-scoped flat simple-interest loans linked to customers." },
+    "/repayments/{repaymentId}": { "schema": "Repayment", "description": "Owner-scoped repayment records linked to loans." },
+    "/expenses/{expenseId}": { "schema": "Expense", "description": "Owner-scoped operating expense records linked to firms." }
   }
 }

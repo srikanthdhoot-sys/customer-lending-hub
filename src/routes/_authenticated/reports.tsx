@@ -1,12 +1,23 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
-import { queryOptions, useSuspenseQuery, useQueryErrorResetBoundary } from "@tanstack/react-query";
+import {
+  queryOptions,
+  useQueryClient,
+  useQueryErrorResetBoundary,
+  useSuspenseQuery,
+} from "@tanstack/react-query";
 import { BarChart3, MessageCircle, Phone, Users } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { ExpensesCashPanel } from "@/components/expenses-panel";
 import { callHref, whatsappReminderUrl } from "@/lib/contact";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
-import { getActiveLedger } from "@/lib/ledger-store";
+import {
+  addExpenseRecord,
+  deleteExpenseRecord,
+  getActiveLedger,
+  setFirmOpeningCashRecord,
+} from "@/lib/ledger-store";
 import { localDate, prepareReports, type Reports } from "@/lib/reports";
 import { downloadReport, reportExcel } from "@/lib/report-excel";
 import { inr } from "@/lib/emi";
@@ -158,6 +169,7 @@ function ReportTable({
 function ReportsPage() {
   const { data } = useSuspenseQuery(dataQuery);
   const { user } = useFirebaseAuth();
+  const qc = useQueryClient();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const firm = data.firms.find((f) => f.id === search.firm) ?? data.firms[0];
@@ -425,6 +437,22 @@ function ReportsPage() {
               })}
               empty="No overdue loans as of the end date."
             />
+            <ExpensesCashPanel
+              key={`${firm.id}:${report.cashflow.openingCash}`}
+              report={report}
+              onSaveOpeningCash={async (amount) => {
+                await setFirmOpeningCashRecord({ firm_id: firm.id, amount });
+                await qc.invalidateQueries({ queryKey: ["ledger"] });
+              }}
+              onAddExpense={async (payload) => {
+                await addExpenseRecord({ firm_id: firm.id, data: payload });
+                await qc.invalidateQueries({ queryKey: ["ledger"] });
+              }}
+              onDeleteExpense={async (id) => {
+                await deleteExpenseRecord({ firm_id: firm.id, id });
+                await qc.invalidateQueries({ queryKey: ["ledger"] });
+              }}
+            />
           </>
         )}
         <aside className="mt-6 rounded-xl border bg-muted p-5">
@@ -434,11 +462,14 @@ function ReportsPage() {
               Save a full backup after changes and keep it somewhere private. Excel reports cannot
               restore your ledger.
             </li>
-            <li>Record every payment with its actual date and a receipt reference in the note.</li>
+            <li>
+              Record every payment with its actual date, payment mode (Cash/UPI/Bank), and receipt
+              number.
+            </li>
             <li>Review overdue customers regularly, starting with the largest overdue amounts.</li>
             <li>
-              Collections are not profit. Principal/interest splits are proportional flat
-              simple-interest estimates and do not include expenses or opening cash.
+              Operating profit estimates use proportional flat simple-interest splits plus late fees
+              minus expenses and waivers. Verify cash and bank statements independently.
             </li>
           </ul>
           <p className="mt-3 text-xs text-muted-foreground">

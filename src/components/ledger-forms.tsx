@@ -1,11 +1,18 @@
-import { CalendarClock, Phone } from "lucide-react";
+import { CalendarClock, CheckCircle2, Phone } from "lucide-react";
 import { useState } from "react";
 import { callHref } from "@/lib/contact";
-import type { DeviceLedger } from "@/lib/device-schema";
+import {
+  PAYMENT_MODE_LABELS,
+  PAYMENT_MODES,
+  type DeviceLedger,
+  type PaymentMode,
+} from "@/lib/device-schema";
 import { calcEmi, inr, monthsElapsed } from "@/lib/emi";
 import { localDate } from "@/lib/reports";
 
 type DeviceCustomer = DeviceLedger["customers"][number];
+type DeviceLoan = DeviceLedger["loans"][number];
+type DeviceRepayment = DeviceLedger["repayments"][number];
 
 const field = "mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm";
 
@@ -155,6 +162,8 @@ export function AddLoanPanel({
     annual_rate: number;
     months: number;
     start_date: string;
+    page_ref: string;
+    collateral_note: string;
     emis_paid: number;
   }) => void;
   onCancel: () => void;
@@ -165,6 +174,8 @@ export function AddLoanPanel({
   const [rate, setRate] = useState("12");
   const [months, setMonths] = useState("12");
   const [startDate, setStartDate] = useState(today);
+  const [pageRef, setPageRef] = useState("");
+  const [collateralNote, setCollateralNote] = useState("");
   const [emisPaid, setEmisPaid] = useState("0");
 
   const numPrincipal = Number(principal) || 0;
@@ -201,6 +212,8 @@ export function AddLoanPanel({
           annual_rate: numRate,
           months: numMonths,
           start_date: startDate,
+          page_ref: pageRef.trim(),
+          collateral_note: collateralNote.trim(),
           emis_paid: isBackdated ? validPaidCount : 0,
         });
       }}
@@ -281,6 +294,31 @@ export function AddLoanPanel({
         </label>
       </div>
 
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm">
+          Loan page ref <span className="text-xs text-muted-foreground">(optional)</span>
+          <input
+            name="page_ref"
+            value={pageRef}
+            onChange={(e) => setPageRef(e.target.value)}
+            placeholder="e.g. Book 2, p. 18"
+            maxLength={100}
+            className={field}
+          />
+        </label>
+        <label className="text-sm">
+          Device / collateral note <span className="text-xs text-muted-foreground">(optional)</span>
+          <input
+            name="collateral_note"
+            value={collateralNote}
+            onChange={(e) => setCollateralNote(e.target.value)}
+            placeholder="Phone model, IMEI, bike no., remarks"
+            maxLength={300}
+            className={field}
+          />
+        </label>
+      </div>
+
       {isBackdated && (
         <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -324,7 +362,7 @@ export function AddLoanPanel({
               />
             </label>
             {emi > 0 && !paidError && (
-              <p className="pb-2 text-xs text-muted-foreground tabular-nums">
+              <p className="pb-2 text-xs tabular-nums text-muted-foreground">
                 {validPaidCount > 0 ? (
                   <>
                     Will record <strong>{validPaidCount}</strong> backdated payment
@@ -350,7 +388,7 @@ export function AddLoanPanel({
       )}
 
       {!isBackdated && emi > 0 && (
-        <p className="text-xs text-muted-foreground tabular-nums">
+        <p className="text-xs tabular-nums text-muted-foreground">
           Monthly EMI: <strong>{inr(emi)}</strong> · Total payable:{" "}
           <strong>{inr(totalPayable)}</strong>
         </p>
@@ -372,3 +410,317 @@ export function AddLoanPanel({
     </form>
   );
 }
+
+export function EditLoanPanel({
+  loan,
+  busy,
+  onSave,
+}: {
+  loan: DeviceLoan;
+  busy: boolean;
+  onSave: (payload: {
+    customer_id: string;
+    principal: number;
+    annual_rate: number;
+    months: number;
+    start_date: string;
+    page_ref: string;
+    collateral_note: string;
+  }) => void;
+}) {
+  return (
+    <form
+      key={loan.id}
+      className="grid gap-3 sm:grid-cols-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const f = new FormData(e.currentTarget);
+        const g = (k: string) => String(f.get(k) ?? "").trim();
+        onSave({
+          customer_id: loan.customer_id,
+          principal: Number(g("principal")),
+          annual_rate: Number(g("rate")),
+          months: Number(g("months")),
+          start_date: g("start"),
+          page_ref: g("page_ref"),
+          collateral_note: g("collateral_note"),
+        });
+      }}
+    >
+      <label className="text-xs font-medium">
+        Amount (₹)
+        <input
+          name="principal"
+          type="number"
+          min="1"
+          required
+          defaultValue={loan.principal}
+          className={field}
+        />
+      </label>
+      <label className="text-xs font-medium">
+        Interest % / year
+        <input
+          name="rate"
+          type="number"
+          step="0.01"
+          min="0"
+          required
+          defaultValue={loan.annual_rate}
+          className={field}
+        />
+      </label>
+      <label className="text-xs font-medium">
+        Months
+        <input
+          name="months"
+          type="number"
+          min="1"
+          required
+          defaultValue={loan.months}
+          className={field}
+        />
+      </label>
+      <label className="text-xs font-medium">
+        Start date
+        <input name="start" type="date" required defaultValue={loan.start_date} className={field} />
+      </label>
+      <label className="text-xs font-medium">
+        Loan page ref
+        <input
+          name="page_ref"
+          defaultValue={loan.page_ref ?? ""}
+          placeholder="e.g. Book 2, p. 18"
+          maxLength={100}
+          className={field}
+        />
+      </label>
+      <label className="text-xs font-medium">
+        Device / collateral note
+        <input
+          name="collateral_note"
+          defaultValue={loan.collateral_note ?? ""}
+          placeholder="Phone model, IMEI, bike no."
+          maxLength={300}
+          className={field}
+        />
+      </label>
+      <div className="sm:col-span-2">
+        <button
+          disabled={busy}
+          className="rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground disabled:opacity-50"
+        >
+          Save loan changes
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function PaymentFormPanel({
+  title,
+  subtitle,
+  defaultAmount,
+  defaultDate,
+  defaultMode,
+  defaultReceiptNo,
+  defaultLateFee,
+  defaultWaiver,
+  defaultNote,
+  settleBalance,
+  submitLabel,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  title: string;
+  subtitle: string;
+  defaultAmount: number;
+  defaultDate?: string | undefined;
+  defaultMode?: PaymentMode | null | undefined;
+  defaultReceiptNo?: string | null | undefined;
+  defaultLateFee?: number | null | undefined;
+  defaultWaiver?: number | null | undefined;
+  defaultNote?: string | null | undefined;
+  settleBalance?: number | undefined;
+  submitLabel: string;
+  busy: boolean;
+  onSubmit: (payload: {
+    amount: number;
+    paid_on: string;
+    payment_mode: PaymentMode;
+    receipt_no: string;
+    late_fee: number;
+    waiver: number;
+    note: string;
+  }) => void;
+  onCancel: () => void;
+}) {
+  const [amount, setAmount] = useState(String(Math.round(defaultAmount)));
+  const [paidOn, setPaidOn] = useState(defaultDate || localDate());
+  const [mode, setMode] = useState<PaymentMode>(defaultMode ?? "cash");
+  const [receiptNo, setReceiptNo] = useState(defaultReceiptNo ?? "");
+  const [lateFee, setLateFee] = useState(defaultLateFee ? String(defaultLateFee) : "");
+  const [waiver, setWaiver] = useState(defaultWaiver ? String(defaultWaiver) : "");
+  const [note, setNote] = useState(defaultNote ?? "");
+
+  return (
+    <section className="rounded-2xl border border-primary/30 bg-card p-4 shadow-sm sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="font-display text-lg">{title}</h3>
+          <p className="text-xs text-muted-foreground">{subtitle}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {settleBalance !== undefined && settleBalance > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setAmount(String(Math.round(settleBalance)));
+                setNote("Full settlement");
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-primary/30 bg-primary/5 px-2.5 py-1 text-xs font-medium text-primary"
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Settle full balance ({inr(settleBalance)})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onCancel}
+            className="text-xs text-muted-foreground underline"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <form
+        className="mt-3 space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const amt = Number(amount);
+          if (!Number.isFinite(amt) || amt <= 0) return;
+          onSubmit({
+            amount: amt,
+            paid_on: paidOn,
+            payment_mode: mode,
+            receipt_no: receiptNo.trim(),
+            late_fee: Number(lateFee) > 0 ? Number(lateFee) : 0,
+            waiver: Number(waiver) > 0 ? Number(waiver) : 0,
+            note: note.trim(),
+          });
+        }}
+      >
+        <div className="grid gap-3 sm:grid-cols-3">
+          <label className="text-sm">
+            Amount received (₹)
+            <input
+              type="number"
+              min="1"
+              step="any"
+              required
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+              className={field}
+            />
+          </label>
+          <label className="text-sm">
+            Date
+            <input
+              type="date"
+              required
+              value={paidOn}
+              onChange={(e) => setPaidOn(e.target.value)}
+              className={field}
+            />
+          </label>
+          <div className="text-sm">
+            <span className="block">Payment mode</span>
+            <div className="mt-1 grid grid-cols-3 gap-1.5">
+              {PAYMENT_MODES.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={mode === m}
+                  onClick={() => setMode(m)}
+                  className={`rounded-lg border px-2 py-2 text-xs font-medium transition-colors ${
+                    mode === m
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-input bg-background hover:bg-muted"
+                  }`}
+                >
+                  {PAYMENT_MODE_LABELS[m]}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-3 sm:grid-cols-4">
+          <label className="text-xs font-medium">
+            Receipt # (auto)
+            <input
+              value={receiptNo}
+              onChange={(e) => setReceiptNo(e.target.value)}
+              placeholder="Auto-generated"
+              maxLength={64}
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-medium">
+            Late fee (₹)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={lateFee}
+              onChange={(e) => setLateFee(e.target.value)}
+              placeholder="0"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-medium">
+            Discount / waiver (₹)
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={waiver}
+              onChange={(e) => setWaiver(e.target.value)}
+              placeholder="0"
+              className={field}
+            />
+          </label>
+          <label className="text-xs font-medium">
+            Note
+            <input
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Remarks"
+              maxLength={300}
+              className={field}
+            />
+          </label>
+        </div>
+
+        {Number(waiver) > 0 && (
+          <p className="text-xs text-primary">
+            Total credit toward loan balance:{" "}
+            <strong>{inr((Number(amount) || 0) + (Number(waiver) || 0))}</strong> (includes{" "}
+            {inr(Number(waiver))} discount/waiver)
+          </p>
+        )}
+
+        <button
+          disabled={busy}
+          className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground max-sm:w-full disabled:opacity-50"
+        >
+          {submitLabel}
+        </button>
+      </form>
+    </section>
+  );
+}
+
+export type { DeviceRepayment };

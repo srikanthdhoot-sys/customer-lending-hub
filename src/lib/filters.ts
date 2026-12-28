@@ -20,7 +20,7 @@ type Ln = {
   months: number;
   start_date: string;
 };
-type Py = { loan_id: string; amount: number };
+type Py = { loan_id: string; amount: number; waiver?: number | null | undefined };
 
 /** Status for a single loan: Closed / Overdue / Due soon / Active. */
 export function loanBucketStatus(
@@ -44,7 +44,7 @@ export function statusesByCustomer(
   const perLoan = loans.map((loan) => {
     const paid = pays
       .filter((p) => p.loan_id === loan.id)
-      .reduce((t, p) => t + Number(p.amount), 0);
+      .reduce((t, p) => t + Number(p.amount) + Math.max(0, Number(p.waiver ?? 0)), 0);
     return {
       customer_id: loan.customer_id,
       status: loanBucketStatus(loan, paid, today),

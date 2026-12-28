@@ -1,7 +1,22 @@
 import { loanSummary, splitPrincipalInterest } from "./emi";
 
-type Loan = { principal: number; annual_rate: number; months: number; start_date: string };
-type Pay = { amount: number; paid_on: string; note: string | null };
+type Loan = {
+  principal: number;
+  annual_rate: number;
+  months: number;
+  start_date: string;
+  page_ref?: string | null | undefined;
+  collateral_note?: string | null | undefined;
+};
+type Pay = {
+  amount: number;
+  waiver?: number | null | undefined;
+  late_fee?: number | null | undefined;
+  payment_mode?: string | null | undefined;
+  receipt_no?: string | null | undefined;
+  paid_on: string;
+  note: string | null;
+};
 
 type Cust = {
   id: string;
@@ -22,8 +37,10 @@ type Ln = {
   annual_rate: number;
   months: number;
   start_date: string;
+  page_ref?: string | null | undefined;
+  collateral_note?: string | null | undefined;
 };
-type Py = { loan_id: string; amount: number };
+type Py = { loan_id: string; amount: number; waiver?: number | null | undefined };
 
 const money = "₹#,##0.00";
 
@@ -69,18 +86,24 @@ export async function exportStatement(
   firmName = "Rameshwari Financiers",
 ) {
   const ExcelJS = (await import("exceljs")).default;
-  const paid = pays.reduce((s, p) => s + p.amount, 0);
+  const paid = pays.reduce((s, p) => s + p.amount + Math.max(0, Number(p.waiver ?? 0)), 0);
   const s = loanSummary(loan, paid);
   const wb = new ExcelJS.Workbook();
   wb.title = firmName;
   const ws = wb.addWorksheet("Statement");
-  ws.columns = [{ width: 22 }, { width: 18 }, { width: 18 }, { width: 30 }];
+  ws.columns = [{ width: 24 }, { width: 18 }, { width: 18 }, { width: 32 }];
   ws.addRow([firmName]).font = { bold: true, size: 14 };
   ws.addRow(["Loan statement", new Date().toLocaleDateString("en-IN")]);
   ws.addRow([]);
   const split = splitPrincipalInterest(loan.principal, loan.annual_rate, loan.months, paid);
   const info: [string, number | string, boolean][] = [
     ["Customer", customer, false],
+    ...(loan.page_ref
+      ? [["Loan page ref", loan.page_ref, false] as [string, string, boolean]]
+      : []),
+    ...(loan.collateral_note
+      ? [["Collateral / device", loan.collateral_note, false] as [string, string, boolean]]
+      : []),
     ["Start date", loan.start_date, false],
     ["Loan amount (Principal)", loan.principal, true],
     ["Total interest (flat simple)", split.totalInterest, true],
@@ -88,7 +111,7 @@ export async function exportStatement(
     ["Months", loan.months, false],
     ["Monthly EMI", s.emi, true],
     ["Total payable", s.total, true],
-    ["Total paid", s.paid, true],
+    ["Total credited (incl. waivers)", s.paid, true],
     ["Paid (Principal)", split.paidPrincipal, true],
     ["Paid (Interest)", split.paidInterest, true],
     ["Balance", s.balance, true],
@@ -102,12 +125,21 @@ export async function exportStatement(
     if (m) r.getCell(2).numFmt = money;
   }
   ws.addRow([]);
-  const h = ws.addRow(["Date", "Amount paid", "Balance after", "Note"]);
+  const h = ws.addRow(["Date", "Amount paid", "Balance after", "Details"]);
   h.font = { bold: true };
   let bal = s.total;
   for (const p of [...pays].sort((a, b) => a.paid_on.localeCompare(b.paid_on))) {
-    bal -= p.amount;
-    const r = ws.addRow([p.paid_on, p.amount, Math.max(0, bal), p.note ?? ""]);
+    bal -= p.amount + Math.max(0, Number(p.waiver ?? 0));
+    const detail = [
+      p.receipt_no ? `#${p.receipt_no}` : "",
+      p.payment_mode ? p.payment_mode.toUpperCase() : "",
+      (p.late_fee ?? 0) > 0 ? `Late fee ₹${p.late_fee}` : "",
+      (p.waiver ?? 0) > 0 ? `Waiver ₹${p.waiver}` : "",
+      p.note ?? "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const r = ws.addRow([p.paid_on, p.amount, Math.max(0, bal), detail]);
     r.getCell(2).numFmt = money;
     r.getCell(3).numFmt = money;
   }

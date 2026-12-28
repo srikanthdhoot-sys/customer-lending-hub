@@ -96,9 +96,9 @@ export function CustomerCardList({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <h3 className="truncate font-display text-base font-semibold">{customer.name}</h3>
-                  {customer.page_ref && (
+                  {(loan.page_ref || customer.page_ref) && (
                     <span className="shrink-0 rounded-md border border-border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-foreground/80">
-                      Ref: {customer.page_ref}
+                      Ref: {loan.page_ref || customer.page_ref}
                     </span>
                   )}
                 </div>
@@ -106,6 +106,11 @@ export function CustomerCardList({
                   {inr(Number(loan.principal))} · {Number(loan.annual_rate)}% · {loan.months} mo ·{" "}
                   <span className="whitespace-nowrap">from {loan.start_date}</span>
                 </p>
+                {loan.collateral_note && (
+                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                    Item: {loan.collateral_note}
+                  </p>
+                )}
                 {nextDue && status !== "Closed" && (
                   <p className="mt-0.5 text-[11px] font-medium text-foreground/80">
                     Next due: {nextDue}

@@ -80,6 +80,11 @@ export function whatsappReceiptUrl({
   paidOn,
   balance,
   note,
+  receiptNo,
+  paymentMode,
+  lateFee,
+  waiver,
+  pageRef,
 }: {
   phone: string | null | undefined;
   firmName: string;
@@ -87,15 +92,22 @@ export function whatsappReceiptUrl({
   amount: number;
   paidOn: string;
   balance: number;
-  note?: string | null;
+  note?: string | null | undefined;
+  receiptNo?: string | null | undefined;
+  paymentMode?: string | null | undefined;
+  lateFee?: number | null | undefined;
+  waiver?: number | null | undefined;
+  pageRef?: string | null | undefined;
 }): string | null {
-  const lines = [
-    `Namaste ${customerName},`,
-    `Payment received by ${firmName}.`,
-    `Amount: ${inr(amount)}`,
-    `Date: ${paidOn}`,
-    `Remaining balance: ${balance <= 0 ? "₹0 (Closed)" : inr(balance)}`,
-  ];
+  const lines = [`Namaste ${customerName},`, `Payment received by ${firmName}.`];
+  if (receiptNo?.trim()) lines.push(`Receipt #: ${receiptNo.trim()}`);
+  if (pageRef?.trim()) lines.push(`Page Ref: ${pageRef.trim()}`);
+  lines.push(`Amount: ${inr(amount)}`);
+  if (paymentMode?.trim()) lines.push(`Mode: ${paymentMode.toUpperCase()}`);
+  if ((lateFee ?? 0) > 0) lines.push(`Late fee: ${inr(Number(lateFee))}`);
+  if ((waiver ?? 0) > 0) lines.push(`Discount / waiver: ${inr(Number(waiver))}`);
+  lines.push(`Date: ${paidOn}`);
+  lines.push(`Remaining balance: ${balance <= 0 ? "₹0 (Closed)" : inr(balance)}`);
   if (note?.trim()) {
     lines.push(`Note: ${note.trim()}`);
   }
