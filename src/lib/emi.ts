@@ -18,6 +18,9 @@ export function monthsElapsed(start: string, today: Date = new Date()): number {
   return Math.max(0, m);
 }
 
+/** Half-rupee tolerance matching whole-rupee INR display so rounding residuals never flag Overdue ₹0. */
+const ROUNDING_TOLERANCE = 0.5;
+
 /** Summary of a loan: EMIs are due monthly, first one a month after start. */
 export function loanSummary(
   loan: { principal: number; annual_rate: number; months: number; start_date: string },
@@ -27,8 +30,15 @@ export function loanSummary(
   const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
   const total = emi * loan.months;
   const due = Math.min(monthsElapsed(loan.start_date, today), loan.months);
-  const overdue = Math.max(0, emi * due - paid);
-  return { emi, total, paid, balance: Math.max(0, total - paid), overdue };
+  const rawBalance = total - paid;
+  const rawOverdue = emi * due - paid;
+  return {
+    emi,
+    total,
+    paid,
+    balance: rawBalance < ROUNDING_TOLERANCE ? 0 : rawBalance,
+    overdue: rawOverdue < ROUNDING_TOLERANCE ? 0 : rawOverdue,
+  };
 }
 
 function addMonthsClampedLocal(isoDate: string, monthsToAdd: number): string {
@@ -63,8 +73,8 @@ export function nextDueDate(
   const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
   if (emi <= 0 || loan.months <= 0) return null;
   const total = emi * loan.months;
-  if (paid >= total - 0.01) return null;
-  const installmentsCovered = Math.floor((Math.max(0, paid) + 0.01) / emi);
+  if (paid >= total - ROUNDING_TOLERANCE) return null;
+  const installmentsCovered = Math.floor((Math.max(0, paid) + ROUNDING_TOLERANCE) / emi);
   const nextIndex = installmentsCovered + 1;
   if (nextIndex > loan.months) return null;
   return addMonthsClampedLocal(loan.start_date, nextIndex);
@@ -78,7 +88,7 @@ export function isDueSoon(
   windowDays = 7,
 ): boolean {
   const s = loanSummary(loan, paid, today);
-  if (s.balance <= 0.01 || s.overdue > 0.01) return false;
+  if (s.balance <= 0 || s.overdue > 0) return false;
   const due = nextDueDate(loan, paid);
   if (!due) return false;
   const days = daysUntilDue(due, today);

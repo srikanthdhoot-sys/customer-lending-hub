@@ -28,6 +28,28 @@ describe("loanSummary", () => {
     expect(s.overdue).toBe(1000);
     expect(s.balance).toBe(10000);
   });
+
+  it("does not mark repeating-decimal EMIs as overdue ₹0 after paying all due EMIs", () => {
+    // 2,00,000 at 12% for 18 months => total 2,36,000 => EMI 13,111.1111...
+    const loan = { principal: 200000, annual_rate: 12, months: 18, start_date: "2026-09-01" };
+    const today = new Date("2026-12-28T00:00:00");
+    // 3 backdated EMIs rounded to 2 decimals: 3 * 13111.11 = 39333.33
+    const s1 = loanSummary(loan, 39333.33, today);
+    expect(s1.overdue).toBe(0);
+    expect(isDueSoon(loan, 39333.33, today)).toBe(true);
+    expect(nextDueDate(loan, 39333.33)).toBe("2027-01-01");
+    // Also works when paid in whole rounded rupees: 3 * 13111 = 39333
+    const s2 = loanSummary(loan, 39333, today);
+    expect(s2.overdue).toBe(0);
+    expect(isDueSoon(loan, 39333, today)).toBe(true);
+  });
+
+  it("advances nextDueDate when 1 rounded whole-rupee EMI is paid on a 24-month loan", () => {
+    // 2,00,000 at 12% for 24 months => EMI 10,333.3333...
+    const loan = { principal: 200000, annual_rate: 12, months: 24, start_date: "2026-09-01" };
+    expect(nextDueDate(loan, 10333)).toBe("2026-11-01");
+    expect(nextDueDate(loan, 10333.33)).toBe("2026-11-01");
+  });
 });
 
 describe("nextDueDate and isDueSoon", () => {
