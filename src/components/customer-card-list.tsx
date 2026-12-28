@@ -97,7 +97,7 @@ export function CustomerCardList({
                 <h3 className="truncate font-display text-base font-semibold">{customer.name}</h3>
                 <p className="text-[11px] text-muted-foreground">
                   {inr(Number(loan.principal))} · {Number(loan.annual_rate)}% · {loan.months} mo ·{" "}
-                  from {loan.start_date}
+                  <span className="whitespace-nowrap">from {loan.start_date}</span>
                 </p>
                 {nextDue && status !== "Closed" && (
                   <p className="mt-0.5 text-[11px] font-medium text-foreground/80">

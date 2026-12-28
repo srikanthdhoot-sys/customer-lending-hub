@@ -325,7 +325,9 @@ function ReportsPage() {
               title="Lending and payment ledger"
               headers={["Date", "Customer", "Type", "Lent", "Collected", "Note", "Loan reference"]}
               rows={report.entries.map((e) => [
-                e.date,
+                <span key="d" className="whitespace-nowrap">
+                  {e.date}
+                </span>,
                 e.customer,
                 e.type,
                 inr(e.lent),
@@ -339,7 +341,9 @@ function ReportsPage() {
               title="Monthly activity"
               headers={["Month", "Loans issued", "Payments received", "Lent", "Collected"]}
               rows={report.monthly.map((m) => [
-                m.month,
+                <span key="m" className="whitespace-nowrap">
+                  {m.month}
+                </span>,
                 m.loans,
                 m.payments,
                 inr(m.lent),
@@ -351,8 +355,8 @@ function ReportsPage() {
               title="Overdue follow-up"
               headers={[
                 "Customer",
-                "Phone",
                 "Action",
+                "Phone",
                 "Loan start",
                 "Monthly EMI",
                 "Paid to date",
@@ -373,7 +377,6 @@ function ReportsPage() {
                 });
                 return [
                   r.customer,
-                  r.phone || "—",
                   tel || wa ? (
                     <div className="flex items-center gap-1.5 whitespace-nowrap">
                       {tel && (
@@ -402,7 +405,12 @@ function ReportsPage() {
                   ) : (
                     "—"
                   ),
-                  r.start,
+                  <span key="p" className="whitespace-nowrap">
+                    {r.phone || "—"}
+                  </span>,
+                  <span key="s" className="whitespace-nowrap">
+                    {r.start}
+                  </span>,
                   inr(r.emi),
                   inr(r.paid),
                   inr(r.balance),
