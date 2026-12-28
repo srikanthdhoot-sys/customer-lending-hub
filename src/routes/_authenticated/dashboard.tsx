@@ -9,7 +9,7 @@ import {
 import { Fragment, useState } from "react";
 import {
   addCustomer,
-  addCustomers,
+  addCustomersAndLoans,
   addLoan,
   addRepayment,
   getLedger,
@@ -23,6 +23,8 @@ import {
   buildCustomerImportPreview,
   downloadCustomerTemplate,
   readCustomerFile,
+  type ExistingCustomerRef,
+  type ExistingLoanRef,
 } from "@/lib/customer-import";
 import { downloadBackup } from "@/lib/device-backup";
 import { ledgerForFirm } from "@/lib/device-schema";
@@ -316,12 +318,14 @@ function CustomerImportPanel({
   firmId,
   firmName,
   existingCustomers,
+  existingLoans,
   onImported,
   onCancel,
 }: {
   firmId: string;
   firmName: string;
-  existingCustomers: { name: string; phone?: string | null }[];
+  existingCustomers: ExistingCustomerRef[];
+  existingLoans: ExistingLoanRef[];
   onImported: (message: string) => Promise<void>;
   onCancel: () => void;
 }) {
@@ -335,7 +339,12 @@ function CustomerImportPanel({
   let previewError = "";
   if (matrix) {
     try {
-      preview = buildCustomerImportPreview(matrix, existingCustomers, skipDuplicates);
+      preview = buildCustomerImportPreview(
+        matrix,
+        existingCustomers,
+        skipDuplicates,
+        existingLoans,
+      );
     } catch (err) {
       previewError = err instanceof Error ? err.message : "Could not validate file.";
     }
@@ -351,7 +360,7 @@ function CustomerImportPanel({
     try {
       const parsed = await readCustomerFile(file);
       // Validate immediately so header/empty errors appear right away.
-      buildCustomerImportPreview(parsed, existingCustomers, skipDuplicates);
+      buildCustomerImportPreview(parsed, existingCustomers, skipDuplicates, existingLoans);
       setMatrix(parsed);
       setFileName(file.name);
     } catch (err) {
@@ -367,15 +376,24 @@ function CustomerImportPanel({
     setBusy(true);
     setError("");
     try {
-      const result = await addCustomers({
+      const result = await addCustomersAndLoans({
         firm_id: firmId,
-        rows: preview.ready,
+        items: preview.ready,
         skipDuplicates,
       });
       const skippedTotal = preview.duplicateCount + result.skipped;
-      const parts = [
-        `Imported ${result.added} ${result.added === 1 ? "customer" : "customers"} into ${firmName}`,
+      const addedParts = [
+        `${result.customersAdded} ${result.customersAdded === 1 ? "customer" : "customers"}`,
       ];
+      if (result.loansAdded > 0) {
+        addedParts.push(`${result.loansAdded} ${result.loansAdded === 1 ? "loan" : "loans"}`);
+      }
+      if (result.repaymentsAdded > 0) {
+        addedParts.push(
+          `${result.repaymentsAdded} EMI ${result.repaymentsAdded === 1 ? "payment" : "payments"}`,
+        );
+      }
+      const parts = [`Imported ${addedParts.join(", ")} into ${firmName}`];
       if (skippedTotal > 0) parts.push(`${skippedTotal} duplicate(s) skipped`);
       if (preview.invalidCount > 0) parts.push(`${preview.invalidCount} invalid row(s) skipped`);
       await onImported(`${parts.join(" · ")}.`);
@@ -392,11 +410,14 @@ function CustomerImportPanel({
     <section className="mt-4 space-y-4 rounded-xl border bg-card p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="font-display text-lg">Import customers into {firmName}</h3>
+          <h3 className="font-display text-lg">Import customers &amp; backdated loans</h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            Upload a <strong>.csv</strong> or <strong>.xlsx</strong> file with columns{" "}
-            <strong>Name</strong> (required), <strong>Phone</strong>, and <strong>Address</strong>.
-            Other firms are not affected.
+            Upload a <strong>.csv</strong> or <strong>.xlsx</strong> file into{" "}
+            <strong>{firmName}</strong>. Required: <strong>Name</strong>. Optional:{" "}
+            <strong>Phone</strong>, <strong>Address</strong>, and backdated loan columns{" "}
+            <strong>Principal</strong>, <strong>Annual Rate</strong>, <strong>Months</strong>,{" "}
+            <strong>Start Date</strong> (<code>YYYY-MM-DD</code> or <code>DD/MM/YYYY</code>), and{" "}
+            <strong>EMIs Paid</strong>.
           </p>
         </div>
         <button
@@ -410,7 +431,7 @@ function CustomerImportPanel({
 
       <div className="flex flex-wrap items-center gap-4">
         <label className="grid gap-1 text-sm max-sm:w-full">
-          Customer file (.csv or .xlsx)
+          Customer / loan file (.csv or .xlsx)
           <input
             type="file"
             accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -425,7 +446,7 @@ function CustomerImportPanel({
             checked={skipDuplicates}
             onChange={(e) => setSkipDuplicates(e.target.checked)}
           />
-          Skip duplicates in {firmName} or repeated in file
+          Skip duplicate customers / identical loans in {firmName}
         </label>
       </div>
 
@@ -440,8 +461,18 @@ function CustomerImportPanel({
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-medium text-foreground">{fileName}</span>
             <span className="rounded-full bg-primary/10 px-2.5 py-1 text-primary">
-              {preview.ready.length} ready
+              {preview.newCustomerCount} new customer(s)
             </span>
+            {preview.loanCount > 0 && (
+              <span className="rounded-full bg-accent/25 px-2.5 py-1 text-foreground">
+                {preview.loanCount} loan(s)
+              </span>
+            )}
+            {preview.emiPaymentCount > 0 && (
+              <span className="rounded-full bg-accent/15 px-2.5 py-1 text-foreground">
+                {preview.emiPaymentCount} EMI payment(s)
+              </span>
+            )}
             {preview.duplicateCount > 0 && (
               <span className="rounded-full bg-muted px-2.5 py-1 text-muted-foreground">
                 {preview.duplicateCount} duplicate(s)
@@ -461,7 +492,9 @@ function CustomerImportPanel({
                   <th className="whitespace-nowrap px-3 py-2">Row</th>
                   <th className="whitespace-nowrap px-3 py-2">Name</th>
                   <th className="whitespace-nowrap px-3 py-2">Phone</th>
-                  <th className="whitespace-nowrap px-3 py-2">Address</th>
+                  <th className="whitespace-nowrap px-3 py-2">Loan</th>
+                  <th className="whitespace-nowrap px-3 py-2">Start date</th>
+                  <th className="whitespace-nowrap px-3 py-2">EMIs paid</th>
                   <th className="whitespace-nowrap px-3 py-2">Status</th>
                 </tr>
               </thead>
@@ -471,7 +504,15 @@ function CustomerImportPanel({
                     <td className="px-3 py-2 text-muted-foreground">{row.rowNumber}</td>
                     <td className="px-3 py-2 font-medium">{row.name || "—"}</td>
                     <td className="px-3 py-2">{row.phone || "—"}</td>
-                    <td className="px-3 py-2">{row.address || "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {row.loan
+                        ? `${inr(row.loan.principal)} · ${row.loan.annual_rate}% · ${row.loan.months} mo`
+                        : "—"}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2">{row.loan?.start_date ?? "—"}</td>
+                    <td className="whitespace-nowrap px-3 py-2">
+                      {row.loan ? `${row.loan.emis_paid}/${row.loan.months}` : "—"}
+                    </td>
                     <td className="px-3 py-2">
                       <span
                         className={
@@ -492,8 +533,8 @@ function CustomerImportPanel({
           </div>
           {preview.rows.length > 20 && (
             <p className="text-xs text-muted-foreground">
-              Showing first 20 of {preview.rows.length} rows. All {preview.ready.length} ready rows
-              will be imported.
+              Showing first 20 of {preview.rows.length} rows. All {preview.ready.length} ready
+              row(s) will be imported.
             </p>
           )}
         </div>
@@ -509,8 +550,8 @@ function CustomerImportPanel({
           {busy
             ? "Working…"
             : preview
-              ? `Import ${preview.ready.length} ${preview.ready.length === 1 ? "customer" : "customers"} into ${firmName}`
-              : `Import customers into ${firmName}`}
+              ? `Import ${preview.ready.length} ${preview.ready.length === 1 ? "row" : "rows"} into ${firmName}`
+              : `Import into ${firmName}`}
         </button>
         <button type="button" onClick={onCancel} className="text-sm text-muted-foreground">
           Cancel
@@ -924,6 +965,7 @@ function Dashboard() {
             firmId={firm.id}
             firmName={firm.name}
             existingCustomers={firmData.customers}
+            existingLoans={firmData.loans}
             onImported={async (message) => {
               setBackup(null);
               setPanel("");

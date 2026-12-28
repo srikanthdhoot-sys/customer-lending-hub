@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { customerDuplicateKey } from "./customer-import";
+import {
+  buildEmiRepayments,
+  customerDuplicateKey,
+  importedLoanSchema,
+  loanDuplicateKey,
+} from "./customer-import";
 import {
   customerInput,
   emptyLedger,
@@ -204,6 +209,127 @@ export async function addCustomers({
     }
   });
   return { ok: true, added, skipped };
+}
+
+/** Import customers with optional backdated loans and EMIs paid atomically inside one firm. */
+export async function addCustomersAndLoans({
+  items,
+  firm_id,
+  skipDuplicates = true,
+}: {
+  items: {
+    customer: z.input<typeof customerInput>;
+    loan?: z.input<typeof importedLoanSchema>;
+  }[];
+  firm_id?: string;
+  skipDuplicates?: boolean;
+}): Promise<{
+  ok: true;
+  customersAdded: number;
+  loansAdded: number;
+  repaymentsAdded: number;
+  skipped: number;
+}> {
+  const parsed = z
+    .array(z.object({ customer: customerInput, loan: importedLoanSchema.optional() }))
+    .min(1)
+    .max(5000)
+    .parse(items);
+  let customersAdded = 0;
+  let loansAdded = 0;
+  let repaymentsAdded = 0;
+  let skipped = 0;
+
+  await change((ledger) => {
+    checkFirm(ledger, firm_id);
+    const firmCustomers = ledger.customers.filter(
+      (c) => !ledger.firms.length || c.firm_id === firm_id,
+    );
+    const customerIdByKey = new Map<string, string>();
+    const customerKeyById = new Map<string, string>();
+    for (const c of firmCustomers) {
+      const ck = customerDuplicateKey(c);
+      if (!customerIdByKey.has(ck)) customerIdByKey.set(ck, c.id);
+      customerKeyById.set(c.id, ck);
+    }
+    const seenLoans = new Set<string>();
+    for (const l of ledger.loans) {
+      const ck = customerKeyById.get(l.customer_id);
+      if (ck) seenLoans.add(loanDuplicateKey(ck, l));
+    }
+
+    const now = new Date().toISOString();
+    for (const { customer, loan } of parsed) {
+      const ck = customerDuplicateKey(customer);
+      let customerId = customerIdByKey.get(ck);
+
+      if (!loan) {
+        if (skipDuplicates && customerId) {
+          skipped++;
+          continue;
+        }
+        customerId = crypto.randomUUID();
+        ledger.customers.push({
+          ...customer,
+          ...(firm_id ? { firm_id } : {}),
+          phone: customer.phone || null,
+          address: customer.address || null,
+          id: customerId,
+          created_at: now,
+        });
+        customerIdByKey.set(ck, customerId);
+        customersAdded++;
+        continue;
+      }
+
+      const lk = loanDuplicateKey(ck, loan);
+      if (skipDuplicates && seenLoans.has(lk)) {
+        skipped++;
+        continue;
+      }
+
+      if (!customerId) {
+        customerId = crypto.randomUUID();
+        ledger.customers.push({
+          ...customer,
+          ...(firm_id ? { firm_id } : {}),
+          phone: customer.phone || null,
+          address: customer.address || null,
+          id: customerId,
+          created_at: now,
+        });
+        customerIdByKey.set(ck, customerId);
+        customersAdded++;
+      }
+
+      const loanId = crypto.randomUUID();
+      ledger.loans.push({
+        id: loanId,
+        customer_id: customerId,
+        principal: loan.principal,
+        annual_rate: loan.annual_rate,
+        months: loan.months,
+        start_date: loan.start_date,
+        created_at: now,
+      });
+      seenLoans.add(lk);
+      loansAdded++;
+
+      for (const payment of buildEmiRepayments(loan)) {
+        ledger.repayments.push({
+          id: crypto.randomUUID(),
+          loan_id: loanId,
+          amount: payment.amount,
+          paid_on: payment.paid_on,
+          note: payment.note,
+          created_at: now,
+        });
+        repaymentsAdded++;
+      }
+    }
+  });
+
+  return { ok: true, customersAdded, loansAdded, repaymentsAdded, skipped };
 }
 export async function addLoan({
   data,

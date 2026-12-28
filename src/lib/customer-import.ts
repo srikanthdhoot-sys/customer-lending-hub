@@ -1,22 +1,55 @@
 import { z } from "zod";
 import { customerInput } from "./device-schema";
+import { calcEmi } from "./emi";
 
 export type CustomerImportInput = z.input<typeof customerInput>;
+
+export type ImportedLoanInput = {
+  principal: number;
+  annual_rate: number;
+  months: number;
+  start_date: string;
+  emis_paid: number;
+};
+
+export type CustomerLoanImportItem = {
+  customer: CustomerImportInput;
+  loan?: ImportedLoanInput;
+};
 
 export type ParsedCustomerRow = {
   rowNumber: number;
   name: string;
   phone: string;
   address: string;
+  loan?: ImportedLoanInput;
+  isExistingCustomer?: boolean;
   status: "ready" | "duplicate" | "invalid";
   reason: string;
 };
 
 export type CustomerImportPreview = {
   rows: ParsedCustomerRow[];
-  ready: CustomerImportInput[];
+  ready: CustomerLoanImportItem[];
+  newCustomerCount: number;
+  loanCount: number;
+  emiPaymentCount: number;
   duplicateCount: number;
   invalidCount: number;
+};
+
+export type ExistingLoanRef = {
+  customer_id: string;
+  principal: number;
+  annual_rate: number;
+  months: number;
+  start_date: string;
+};
+
+export type ExistingCustomerRef = {
+  id: string;
+  name: string;
+  phone?: string | null;
 };
 
 const MAX_IMPORT_BYTES = 5 * 1024 * 1024;
@@ -42,6 +75,59 @@ const PHONE_HEADERS = new Set([
   "telephone",
 ]);
 const ADDRESS_HEADERS = new Set(["address", "location", "city", "village", "town", "addr"]);
+const PRINCIPAL_HEADERS = new Set([
+  "principal",
+  "amount",
+  "loanamount",
+  "disbursed",
+  "disbursedamount",
+  "sanctioned",
+  "sanctionedamount",
+]);
+const RATE_HEADERS = new Set([
+  "annualrate",
+  "interestrate",
+  "interest",
+  "rate",
+  "roi",
+  "rateperyear",
+  "interestpercent",
+  "annualratepercent",
+  "interestyear",
+  "interestpa",
+]);
+const MONTHS_HEADERS = new Set([
+  "months",
+  "tenure",
+  "term",
+  "duration",
+  "totalemis",
+  "emis",
+  "installments",
+  "loantenure",
+  "tenuremonths",
+]);
+const START_DATE_HEADERS = new Set([
+  "startdate",
+  "loandate",
+  "disburseddate",
+  "disbursedon",
+  "issueddate",
+  "issuedon",
+  "date",
+]);
+const EMIS_PAID_HEADERS = new Set([
+  "emispaid",
+  "paidemis",
+  "emipaid",
+  "installmentspaid",
+  "monthspaid",
+  "paidmonths",
+  "paidcount",
+  "completedemis",
+  "noofemispaid",
+  "numberofemispaid",
+]);
 
 function normalizeHeader(raw: string): string {
   return raw
@@ -57,6 +143,88 @@ export function customerDuplicateKey(customer: { name: string; phone?: string | 
   const phoneDigits = (customer.phone ?? "").replace(/\D/g, "");
   return `${name}|${phoneDigits}`;
 }
+
+/** Normalized key for identifying an identical loan for the same customer. */
+export function loanDuplicateKey(
+  customerKey: string,
+  loan: { principal: number; annual_rate: number; months: number; start_date: string },
+): string {
+  return `${customerKey}|${Number(loan.principal)}|${Number(loan.annual_rate)}|${Number(loan.months)}|${loan.start_date}`;
+}
+
+/** Shift an ISO YYYY-MM-DD date by N months, clamping day-of-month to month end (UTC-safe). */
+export function addMonthsClamped(isoDate: string, monthsToAdd: number): string {
+  const parts = isoDate.split("-").map(Number);
+  const y = parts[0] ?? 0;
+  const m = parts[1] ?? 1;
+  const d = parts[2] ?? 1;
+  const totalMonths = y * 12 + (m - 1) + monthsToAdd;
+  const targetYear = Math.floor(totalMonths / 12);
+  const targetMonth = (totalMonths % 12) + 1;
+  const daysInMonth = new Date(Date.UTC(targetYear, targetMonth, 0)).getUTCDate();
+  const targetDay = Math.min(d, daysInMonth);
+  return `${String(targetYear).padStart(4, "0")}-${String(targetMonth).padStart(2, "0")}-${String(targetDay).padStart(2, "0")}`;
+}
+
+/** Build deterministic backdated monthly repayment schedules for imported EMIs paid. */
+export function buildEmiRepayments(loan: ImportedLoanInput): {
+  amount: number;
+  paid_on: string;
+  note: string;
+}[] {
+  if (!loan.emis_paid || loan.emis_paid <= 0) return [];
+  const emi = calcEmi(loan.principal, loan.annual_rate, loan.months);
+  const total = emi * loan.months;
+  const items: { amount: number; paid_on: string; note: string }[] = [];
+  let sum = 0;
+  for (let k = 1; k <= loan.emis_paid; k++) {
+    const isFinal = k === loan.months;
+    const rawAmount = isFinal ? Math.max(0, total - sum) : emi;
+    const amount = Math.round(rawAmount * 100) / 100;
+    if (amount <= 0) continue;
+    sum += amount;
+    items.push({
+      amount,
+      paid_on: addMonthsClamped(loan.start_date, k),
+      note: `Imported EMI ${k}/${loan.months}`,
+    });
+  }
+  return items;
+}
+
+function parseNumber(raw: string): number | null {
+  const cleaned = raw.replace(/[₹,\s%]/g, "");
+  if (!cleaned) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) ? num : null;
+}
+
+/** Accepts YYYY-MM-DD, YYYY/MM/DD, and DD/MM/YYYY or DD-MM-YYYY (India default). */
+export function parseImportDate(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  let iso = value;
+  const dmy = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(value);
+  const ymd = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(value);
+  if (dmy) {
+    iso = `${dmy[3]}-${dmy[2]!.padStart(2, "0")}-${dmy[1]!.padStart(2, "0")}`;
+  } else if (ymd) {
+    iso = `${ymd[1]}-${ymd[2]!.padStart(2, "0")}-${ymd[3]!.padStart(2, "0")}`;
+  }
+  return z.iso.date().safeParse(iso).success ? iso : null;
+}
+
+export const importedLoanSchema = z
+  .object({
+    principal: z.number().finite().positive(),
+    annual_rate: z.number().finite().min(0),
+    months: z.number().int().positive(),
+    start_date: z.iso.date(),
+    emis_paid: z.number().int().min(0),
+  })
+  .refine((l) => l.emis_paid <= l.months, {
+    message: "EMIs paid cannot exceed total months.",
+  });
 
 /** RFC-4180 CSV parser handling quoted fields, escaped quotes, CRLF/LF, and UTF-8 BOM. */
 export function parseCsvMatrix(text: string): string[][] {
@@ -108,9 +276,7 @@ export function parseCsvMatrix(text: string): string[][] {
 function cellToString(value: unknown): string {
   if (value === null || value === undefined) return "";
   if (typeof value === "string") return value;
-  if (typeof value === "number") {
-    return Number.isInteger(value) ? String(value) : String(value);
-  }
+  if (typeof value === "number") return String(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   if (typeof value === "object") {
@@ -161,11 +327,58 @@ function readFileBuffer(file: File): Promise<ArrayBuffer> {
   });
 }
 
-/** Validate headers/rows and flag duplicates against the active firm's existing customers. */
+function parseLoanColumns(
+  rawPrincipal: string,
+  rawRate: string,
+  rawMonths: string,
+  rawStartDate: string,
+  rawEmisPaid: string,
+): { loan?: ImportedLoanInput; error?: string } {
+  const hasAnyLoanValue = [rawPrincipal, rawRate, rawMonths, rawStartDate, rawEmisPaid].some(
+    (v) => v.length > 0,
+  );
+  if (!hasAnyLoanValue) return {};
+
+  const principal = parseNumber(rawPrincipal);
+  if (principal === null || principal <= 0) {
+    return { error: "Loan amount (Principal) must be a positive number." };
+  }
+  if (!rawRate) {
+    return { error: "Annual interest rate is required for a loan (use 0 for none)." };
+  }
+  const annual_rate = parseNumber(rawRate);
+  if (annual_rate === null || annual_rate < 0) {
+    return { error: "Annual interest rate must be 0 or greater." };
+  }
+  const months = parseNumber(rawMonths);
+  if (months === null || !Number.isInteger(months) || months <= 0) {
+    return { error: "Months must be a whole number greater than 0." };
+  }
+  const start_date = parseImportDate(rawStartDate);
+  if (!start_date) {
+    return { error: "Start date must be a valid date (YYYY-MM-DD or DD/MM/YYYY)." };
+  }
+  let emis_paid = 0;
+  if (rawEmisPaid) {
+    const parsedPaid = parseNumber(rawEmisPaid);
+    if (parsedPaid === null || !Number.isInteger(parsedPaid) || parsedPaid < 0) {
+      return { error: "EMIs paid must be a whole number (0 or more)." };
+    }
+    if (parsedPaid > months) {
+      return { error: `EMIs paid (${parsedPaid}) cannot exceed total months (${months}).` };
+    }
+    emis_paid = parsedPaid;
+  }
+
+  return { loan: { principal, annual_rate, months, start_date, emis_paid } };
+}
+
+/** Validate headers/rows, optional backdated loan + EMIs paid, and firm-scoped duplicates. */
 export function buildCustomerImportPreview(
   matrix: string[][],
-  existingCustomers: { name: string; phone?: string | null }[],
+  existingCustomers: ExistingCustomerRef[] | { name: string; phone?: string | null }[],
   skipDuplicates = true,
+  existingLoans: ExistingLoanRef[] = [],
 ): CustomerImportPreview {
   const nonEmpty = matrix.filter((r) => r.some((c) => c.trim().length > 0));
   if (!nonEmpty.length) {
@@ -179,30 +392,52 @@ export function buildCustomerImportPreview(
   }
   const phoneIdx = normalized.findIndex((h) => PHONE_HEADERS.has(h));
   const addressIdx = normalized.findIndex((h) => ADDRESS_HEADERS.has(h));
+  const principalIdx = normalized.findIndex((h) => PRINCIPAL_HEADERS.has(h));
+  const rateIdx = normalized.findIndex((h) => RATE_HEADERS.has(h));
+  const monthsIdx = normalized.findIndex((h) => MONTHS_HEADERS.has(h));
+  const startDateIdx = normalized.findIndex((h) => START_DATE_HEADERS.has(h));
+  const emisPaidIdx = normalized.findIndex((h) => EMIS_PAID_HEADERS.has(h));
 
   const dataRows = nonEmpty.slice(1);
   if (dataRows.length > MAX_IMPORT_ROWS) {
-    throw new Error(`Too many rows (maximum ${MAX_IMPORT_ROWS} customers per import).`);
+    throw new Error(`Too many rows (maximum ${MAX_IMPORT_ROWS} rows per import).`);
   }
 
-  const seenKeys = new Set(existingCustomers.map(customerDuplicateKey));
+  const existingCustomerKeys = new Set(existingCustomers.map(customerDuplicateKey));
+  const custKeyById = new Map<string, string>();
+  for (const c of existingCustomers) {
+    if ("id" in c && typeof c.id === "string") {
+      custKeyById.set(c.id, customerDuplicateKey(c));
+    }
+  }
+  const seenCustomerKeys = new Set(existingCustomerKeys);
+  const seenLoanKeys = new Set<string>();
+  for (const l of existingLoans) {
+    const ck = custKeyById.get(l.customer_id);
+    if (ck) seenLoanKeys.add(loanDuplicateKey(ck, l));
+  }
+
   const rows: ParsedCustomerRow[] = [];
-  const ready: CustomerImportInput[] = [];
+  const ready: CustomerLoanImportItem[] = [];
+  let newCustomerCount = 0;
+  let loanCount = 0;
+  let emiPaymentCount = 0;
   let duplicateCount = 0;
   let invalidCount = 0;
 
   dataRows.forEach((raw, idx) => {
-    const rawName = (raw[nameIdx] ?? "").trim();
-    const rawPhone = phoneIdx >= 0 ? (raw[phoneIdx] ?? "").trim() : "";
-    const rawAddress = addressIdx >= 0 ? (raw[addressIdx] ?? "").trim() : "";
+    const cell = (col: number) => (col >= 0 ? (raw[col] ?? "").trim() : "");
+    const rawName = cell(nameIdx);
+    const rawPhone = cell(phoneIdx);
+    const rawAddress = cell(addressIdx);
     const rowNumber = idx + 2;
 
-    const parsed = customerInput.safeParse({
+    const parsedCust = customerInput.safeParse({
       name: rawName,
       phone: rawPhone,
       address: rawAddress,
     });
-    if (!parsed.success) {
+    if (!parsedCust.success) {
       invalidCount++;
       rows.push({
         rowNumber,
@@ -215,42 +450,108 @@ export function buildCustomerImportPreview(
       return;
     }
 
-    const key = customerDuplicateKey(parsed.data);
-    if (skipDuplicates && seenKeys.has(key)) {
-      duplicateCount++;
+    const loanParsed = parseLoanColumns(
+      cell(principalIdx),
+      cell(rateIdx),
+      cell(monthsIdx),
+      cell(startDateIdx),
+      cell(emisPaidIdx),
+    );
+    if (loanParsed.error) {
+      invalidCount++;
       rows.push({
         rowNumber,
-        ...parsed.data,
-        status: "duplicate",
-        reason: "Already in this firm or repeated in file.",
+        ...parsedCust.data,
+        status: "invalid",
+        reason: loanParsed.error,
       });
       return;
     }
 
-    seenKeys.add(key);
-    ready.push(parsed.data);
+    const custKey = customerDuplicateKey(parsedCust.data);
+    const loan = loanParsed.loan;
+
+    if (!loan) {
+      if (skipDuplicates && seenCustomerKeys.has(custKey)) {
+        duplicateCount++;
+        rows.push({
+          rowNumber,
+          ...parsedCust.data,
+          status: "duplicate",
+          reason: "Already in this firm or repeated in file.",
+        });
+        return;
+      }
+      seenCustomerKeys.add(custKey);
+      newCustomerCount++;
+      ready.push({ customer: parsedCust.data });
+      rows.push({
+        rowNumber,
+        ...parsedCust.data,
+        status: "ready",
+        reason: "Ready to import",
+      });
+      return;
+    }
+
+    const lKey = loanDuplicateKey(custKey, loan);
+    if (skipDuplicates && seenLoanKeys.has(lKey)) {
+      duplicateCount++;
+      rows.push({
+        rowNumber,
+        ...parsedCust.data,
+        loan,
+        status: "duplicate",
+        reason: "Identical loan already exists for this customer.",
+      });
+      return;
+    }
+
+    const isExistingCustomer = seenCustomerKeys.has(custKey);
+    if (!isExistingCustomer) {
+      seenCustomerKeys.add(custKey);
+      newCustomerCount++;
+    }
+    seenLoanKeys.add(lKey);
+    loanCount++;
+    emiPaymentCount += loan.emis_paid;
+    ready.push({ customer: parsedCust.data, loan });
+    const emiNote = loan.emis_paid > 0 ? ` (${loan.emis_paid} EMI paid)` : "";
     rows.push({
       rowNumber,
-      ...parsed.data,
+      ...parsedCust.data,
+      loan,
+      isExistingCustomer,
       status: "ready",
-      reason: "Ready to import",
+      reason: isExistingCustomer
+        ? `New loan for existing customer${emiNote}`
+        : `Ready with loan${emiNote}`,
     });
   });
 
-  return { rows, ready, duplicateCount, invalidCount };
+  return {
+    rows,
+    ready,
+    newCustomerCount,
+    loanCount,
+    emiPaymentCount,
+    duplicateCount,
+    invalidCount,
+  };
 }
 
 export function downloadCustomerTemplate() {
   const csv = [
-    "Name,Phone,Address",
-    '"Asha Sharma","9820011101","Pune"',
-    '"Rajesh Patel","9820011102","Nashik"',
+    "Name,Phone,Address,Principal,Annual Rate,Months,Start Date,EMIs Paid",
+    '"Asha Sharma","9820011101","Pune",50000,12,10,2026-06-15,4',
+    '"Rajesh Patel","9820011102","Nashik",12000,0,12,2026-09-10,1',
+    '"Meera Joshi","9820011103","Nagpur",,,,,',
   ].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "customer-import-template.csv";
+  a.download = "customer-loan-import-template.csv";
   document.body.appendChild(a);
   a.click();
   a.remove();
