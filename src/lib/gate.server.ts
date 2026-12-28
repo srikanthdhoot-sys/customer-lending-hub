@@ -14,6 +14,8 @@ function sessionConfig() {
 }
 
 export function gateSession() {
+  // TanStack Start server helper, not a React Hook.
+  // eslint-disable-next-line react-hooks/rules-of-hooks
   return useSession<GateSession>(sessionConfig());
 }
 

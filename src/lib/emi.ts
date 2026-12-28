@@ -5,7 +5,11 @@ export function calcEmi(principal: number, annualRate: number, months: number): 
   return total / months;
 }
 export const inr = (n: number) =>
-  new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    maximumFractionDigits: 0,
+  }).format(n);
 
 export function monthsElapsed(start: string, today: Date = new Date()): number {
   const s = new Date(start + "T00:00:00");

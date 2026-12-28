@@ -36,10 +36,17 @@ export const getLedger = createServerFn({ method: "GET" }).handler(async () => {
   return { customers: c.data, loans: l.data, repayments: r.data };
 });
 
-const opt = z.string().trim().max(300).optional().transform((v) => v || null);
+const opt = z
+  .string()
+  .trim()
+  .max(300)
+  .optional()
+  .transform((v) => v || null);
 
 export const addCustomer = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ name: z.string().trim().min(1).max(200), phone: opt, address: opt }).parse(d))
+  .inputValidator((d) =>
+    z.object({ name: z.string().trim().min(1).max(200), phone: opt, address: opt }).parse(d),
+  )
   .handler(async ({ data }) => {
     await requireUnlocked();
     const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
@@ -49,10 +56,17 @@ export const addCustomer = createServerFn({ method: "POST" })
   });
 
 export const addLoan = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({
-    customer_id: z.string().uuid(), principal: z.number().positive(), annual_rate: z.number().min(0),
-    months: z.number().int().positive(), start_date: z.string().min(8),
-  }).parse(d))
+  .inputValidator((d) =>
+    z
+      .object({
+        customer_id: z.string().uuid(),
+        principal: z.number().positive(),
+        annual_rate: z.number().min(0),
+        months: z.number().int().positive(),
+        start_date: z.string().min(8),
+      })
+      .parse(d),
+  )
   .handler(async ({ data }) => {
     await requireUnlocked();
     const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");
@@ -62,7 +76,16 @@ export const addLoan = createServerFn({ method: "POST" })
   });
 
 export const addRepayment = createServerFn({ method: "POST" })
-  .inputValidator((d) => z.object({ loan_id: z.string().uuid(), amount: z.number().positive(), paid_on: z.string().min(8), note: opt }).parse(d))
+  .inputValidator((d) =>
+    z
+      .object({
+        loan_id: z.string().uuid(),
+        amount: z.number().positive(),
+        paid_on: z.string().min(8),
+        note: opt,
+      })
+      .parse(d),
+  )
   .handler(async ({ data }) => {
     await requireUnlocked();
     const { supabaseAdmin: db } = await import("@/integrations/supabase/client.server");

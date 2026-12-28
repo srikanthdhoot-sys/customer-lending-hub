@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { matchesQuery, SORT_FIELDS, sortRows, STATUS_FILTERS, statusCounts, statusesByCustomer } from "@/lib/filters";
+import {
+  matchesQuery,
+  SORT_FIELDS,
+  sortRows,
+  STATUS_FILTERS,
+  statusCounts,
+  statusesByCustomer,
+} from "@/lib/filters";
 
 const PAST = "2020-01-01"; // every EMI of a 12-month loan is due
 const FUTURE = "2099-01-01"; // no EMI is due yet
 
 const customers = [{ id: "c1" }, { id: "c2" }, { id: "c3" }, { id: "c4" }];
 const loans = [
-  { id: "l1", customer_id: "c1", principal: 100000, annual_rate: 12, months: 12, start_date: FUTURE },
+  {
+    id: "l1",
+    customer_id: "c1",
+    principal: 100000,
+    annual_rate: 12,
+    months: 12,
+    start_date: FUTURE,
+  },
   { id: "l2", customer_id: "c2", principal: 100000, annual_rate: 12, months: 12, start_date: PAST },
   { id: "l3", customer_id: "c3", principal: 100000, annual_rate: 12, months: 12, start_date: PAST },
 ];
@@ -28,8 +42,22 @@ describe("statusesByCustomer", () => {
   it("is Active when one loan is closed and another is still running", () => {
     const two = [{ id: "c5" }];
     const both = [
-      { id: "l3", customer_id: "c5", principal: 100000, annual_rate: 12, months: 12, start_date: PAST },
-      { id: "l4", customer_id: "c5", principal: 100000, annual_rate: 12, months: 12, start_date: FUTURE },
+      {
+        id: "l3",
+        customer_id: "c5",
+        principal: 100000,
+        annual_rate: 12,
+        months: 12,
+        start_date: PAST,
+      },
+      {
+        id: "l4",
+        customer_id: "c5",
+        principal: 100000,
+        annual_rate: 12,
+        months: 12,
+        start_date: FUTURE,
+      },
     ];
     expect(statusesByCustomer(two, both, pays).get("c5")).toBe("Active");
   });

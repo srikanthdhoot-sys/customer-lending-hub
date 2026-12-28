@@ -8,7 +8,11 @@ import { Route } from "@/routes/unlock";
 
 describe("Old password address", () => {
   it("opens the dashboard directly without login", () => {
-    expect(() => Route.options.beforeLoad?.({} as NonNullable<Parameters<NonNullable<typeof Route.options.beforeLoad>>[0]>)).toThrow();
+    expect(() =>
+      Route.options.beforeLoad?.(
+        {} as NonNullable<Parameters<NonNullable<typeof Route.options.beforeLoad>>[0]>,
+      ),
+    ).toThrow();
     expect(mocks.redirect).toHaveBeenCalledWith({ to: "/dashboard", replace: true });
   });
 });

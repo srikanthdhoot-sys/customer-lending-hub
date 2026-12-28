@@ -4,7 +4,14 @@ type Loan = { principal: number; annual_rate: number; months: number; start_date
 type Pay = { amount: number; paid_on: string; note: string | null };
 
 type Cust = { id: string; name: string; phone: string | null; address: string | null };
-type Ln = { id: string; customer_id: string; principal: number; annual_rate: number; months: number; start_date: string };
+type Ln = {
+  id: string;
+  customer_id: string;
+  principal: number;
+  annual_rate: number;
+  months: number;
+  start_date: string;
+};
 type Py = { loan_id: string; amount: number };
 
 const money = "₹#,##0.00";
@@ -15,7 +22,9 @@ type Wb = { xlsx: { writeBuffer(): Promise<BlobPart> } };
 /** Writes the workbook out and starts the browser download. */
 async function saveWorkbook(wb: Wb, filename: string) {
   const buf = await wb.xlsx.writeBuffer();
-  const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const blob = new Blob([buf], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -27,7 +36,10 @@ async function saveWorkbook(wb: Wb, filename: string) {
 }
 
 /** Loan status: paid off, behind on the EMIs due so far, or on track. */
-export function loanStatus(s: { balance: number; overdue: number }): "Closed" | "Overdue" | "Active" {
+export function loanStatus(s: {
+  balance: number;
+  overdue: number;
+}): "Closed" | "Overdue" | "Active" {
   if (s.balance <= 0) return "Closed";
   return s.overdue > 0 ? "Overdue" : "Active";
 }
@@ -39,7 +51,12 @@ export function customerStatus(statuses: string[]): string {
   return statuses.every((s) => s === "Closed") ? "Closed" : "Active";
 }
 
-export async function exportStatement(customer: string, loan: Loan, pays: Pay[], firmName = "Rameshwari Financiers") {
+export async function exportStatement(
+  customer: string,
+  loan: Loan,
+  pays: Pay[],
+  firmName = "Rameshwari Financiers",
+) {
   const ExcelJS = (await import("exceljs")).default;
   const paid = pays.reduce((s, p) => s + p.amount, 0);
   const s = loanSummary(loan, paid);
@@ -51,10 +68,16 @@ export async function exportStatement(customer: string, loan: Loan, pays: Pay[],
   ws.addRow(["Loan statement", new Date().toLocaleDateString("en-IN")]);
   ws.addRow([]);
   const info: [string, number | string, boolean][] = [
-    ["Customer", customer, false], ["Start date", loan.start_date, false],
-    ["Loan amount", loan.principal, true], ["Interest (simple) % / year", loan.annual_rate, false],
-    ["Months", loan.months, false], ["Monthly EMI", s.emi, true], ["Total payable", s.total, true],
-    ["Total paid", s.paid, true], ["Balance", s.balance, true], ["Overdue now", s.overdue, true],
+    ["Customer", customer, false],
+    ["Start date", loan.start_date, false],
+    ["Loan amount", loan.principal, true],
+    ["Interest (simple) % / year", loan.annual_rate, false],
+    ["Months", loan.months, false],
+    ["Monthly EMI", s.emi, true],
+    ["Total payable", s.total, true],
+    ["Total paid", s.paid, true],
+    ["Balance", s.balance, true],
+    ["Overdue now", s.overdue, true],
   ];
   for (const [k, v, m] of info) {
     const r = ws.addRow([k, v]);
@@ -71,17 +94,27 @@ export async function exportStatement(customer: string, loan: Loan, pays: Pay[],
     r.getCell(2).numFmt = money;
     r.getCell(3).numFmt = money;
   }
-  await saveWorkbook(wb, `statement-${firmName.replace(/\W+/g, "-")}-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`);
+  await saveWorkbook(
+    wb,
+    `statement-${firmName.replace(/\W+/g, "-")}-${customer.replace(/\W+/g, "-")}-${loan.start_date}.xlsx`,
+  );
 }
 
 /** One workbook: every customer with their loan status, plus a loan-by-loan sheet. */
-export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: Py[], firmName = "Rameshwari Financiers") {
+export async function exportAllCustomers(
+  customers: Cust[],
+  loans: Ln[],
+  pays: Py[],
+  firmName = "Rameshwari Financiers",
+) {
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.title = firmName;
 
   const perLoan = loans.map((loan) => {
-    const paid = pays.filter((p) => p.loan_id === loan.id).reduce((t, p) => t + Number(p.amount), 0);
+    const paid = pays
+      .filter((p) => p.loan_id === loan.id)
+      .reduce((t, p) => t + Number(p.amount), 0);
     const s = loanSummary(loan, paid);
     return { loan, s, status: loanStatus(s) };
   });
@@ -108,19 +141,32 @@ export async function exportAllCustomers(customers: Cust[], loans: Ln[], pays: P
     const paid = mine.reduce((t, l) => t + l.s.paid, 0);
     const balance = mine.reduce((t, l) => t + l.s.balance, 0);
     const overdue = mine.reduce((t, l) => t + l.s.overdue, 0);
-    total.lent += lent; total.paid += paid; total.balance += balance; total.overdue += overdue;
+    total.lent += lent;
+    total.paid += paid;
+    total.balance += balance;
+    total.overdue += overdue;
     const r = ws.addRow({
       name: c.name,
       phone: c.phone ?? "",
       address: c.address ?? "",
       loans: mine.length,
-      lent, paid, balance, overdue,
+      lent,
+      paid,
+      balance,
+      overdue,
       status: customerStatus(mine.map((l) => l.status)),
     });
     for (const col of [5, 6, 7, 8]) r.getCell(col).numFmt = money;
     r.getCell(9).font = { bold: true };
   }
-  const sum = ws.addRow({ name: "Total", loans: perLoan.length, lent: total.lent, paid: total.paid, balance: total.balance, overdue: total.overdue });
+  const sum = ws.addRow({
+    name: "Total",
+    loans: perLoan.length,
+    lent: total.lent,
+    paid: total.paid,
+    balance: total.balance,
+    overdue: total.overdue,
+  });
   sum.font = { bold: true };
   for (const col of [5, 6, 7, 8]) sum.getCell(col).numFmt = money;
 

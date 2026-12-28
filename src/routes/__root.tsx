@@ -81,14 +81,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Shubh Finance — Personal & Business Loans" },
-      { name: "description", content: "Quick, transparent loans. Calculate your EMI and apply online in minutes." },
-      { name: "author", content: "Lovable" },
-      { property: "og:title", content: "Shubh Finance — Personal & Business Loans" },
-      { property: "og:description", content: "Quick, transparent loans. Calculate your EMI and apply online in minutes." },
+      { title: "Rameshwari Financiers — Device Loan Ledger" },
+      { name: "description", content: "Firm-wise device-only loan ledger, payments, and reports." },
+      { name: "author", content: "Rameshwari Financiers" },
+      { property: "og:title", content: "Rameshwari Financiers — Device Loan Ledger" },
+      {
+        property: "og:description",
+        content: "Firm-wise device-only loan ledger, payments, and reports.",
+      },
       { property: "og:type", content: "website" },
-      { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
+      { name: "twitter:card", content: "summary" },
     ],
     links: [
       {
@@ -96,7 +98,10 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: appCss,
       },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "stylesheet", href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" },
+      {
+        rel: "stylesheet",
+        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap",
+      },
       { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
     ],
   }),

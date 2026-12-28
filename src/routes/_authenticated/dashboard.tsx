@@ -1,7 +1,23 @@
 import { createFileRoute, Link, useRouter, type ErrorComponentProps } from "@tanstack/react-router";
-import { useMutation, useQueryClient, useSuspenseQuery, queryOptions, useQueryErrorResetBoundary } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQueryClient,
+  useSuspenseQuery,
+  queryOptions,
+  useQueryErrorResetBoundary,
+} from "@tanstack/react-query";
 import { Fragment, useState } from "react";
-import { addCustomer, addLoan, addRepayment, getLedger, convertLegacyLedger, LEGACY_PASSWORD_REQUIRED, backupBlob, restoreBackup, setupFirms } from "@/lib/device-ledger";
+import {
+  addCustomer,
+  addLoan,
+  addRepayment,
+  getLedger,
+  convertLegacyLedger,
+  LEGACY_PASSWORD_REQUIRED,
+  backupBlob,
+  restoreBackup,
+  setupFirms,
+} from "@/lib/device-ledger";
 import { downloadBackup } from "@/lib/device-backup";
 import { ledgerForFirm } from "@/lib/device-schema";
 import { inr, loanSummary } from "@/lib/emi";
@@ -61,34 +77,83 @@ function LedgerError({ reset, error }: ErrorComponentProps) {
     }
   }
 
-  if (error instanceof Error && error.message === LEGACY_PASSWORD_REQUIRED) return (
-    <div className="mx-auto max-w-md p-8">
-      <h1 className="font-display text-2xl">Keep your previous device records</h1>
-      <p className="mt-2 text-sm">Your old records are encrypted. Enter their previous password once to remove the password protection without losing them. After this, the ledger opens directly.</p>
-      <form onSubmit={async (e) => {
-        e.preventDefault(); const password = String(new FormData(e.currentTarget).get("password") ?? "");
-        setBusy(true); setConversionError("");
-        try { await convertLegacyLedger(password); await retry(); }
-        catch (err) { setConversionError(err instanceof Error ? err.message : "Could not convert records. Nothing was changed."); }
-        finally { setBusy(false); }
-      }}>
-        <label className="mt-4 block text-sm">Previous device password<input className={field} type="password" name="password" autoComplete="current-password" required /></label>
-        {conversionError && <p role="alert" className="mt-2 text-sm text-destructive">{conversionError}</p>}
-        <button disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{busy ? "Converting…" : "Keep records and remove password"}</button>
-      </form>
-    </div>
-  );
+  if (error instanceof Error && error.message === LEGACY_PASSWORD_REQUIRED)
+    return (
+      <div className="mx-auto max-w-md p-8">
+        <h1 className="font-display text-2xl">Keep your previous device records</h1>
+        <p className="mt-2 text-sm">
+          Your old records are encrypted. Enter their previous password once to remove the password
+          protection without losing them. After this, the ledger opens directly.
+        </p>
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const password = String(new FormData(e.currentTarget).get("password") ?? "");
+            setBusy(true);
+            setConversionError("");
+            try {
+              await convertLegacyLedger(password);
+              await retry();
+            } catch (err) {
+              setConversionError(
+                err instanceof Error
+                  ? err.message
+                  : "Could not convert records. Nothing was changed.",
+              );
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label className="mt-4 block text-sm">
+            Previous device password
+            <input
+              className={field}
+              type="password"
+              name="password"
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          {conversionError && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {conversionError}
+            </p>
+          )}
+          <button
+            disabled={busy}
+            className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground"
+          >
+            {busy ? "Converting…" : "Keep records and remove password"}
+          </button>
+        </form>
+      </div>
+    );
 
   return (
     <div className="mx-auto max-w-md p-8">
       <h1 className="font-display text-2xl">Your records couldn’t load</h1>
-      <p role="alert" className="mt-2 text-sm text-muted-foreground">Device storage could not be read. Please try again. Your records have not been changed.</p>
-      <button onClick={() => void retry()} disabled={busy} className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-60">{busy ? "Loading…" : "Try again"}</button>
+      <p role="alert" className="mt-2 text-sm text-muted-foreground">
+        Device storage could not be read. Please try again. Your records have not been changed.
+      </p>
+      <button
+        onClick={() => void retry()}
+        disabled={busy}
+        className="mt-4 rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-60"
+      >
+        {busy ? "Loading…" : "Try again"}
+      </button>
     </div>
   );
 }
 
-function FirmSetup({ customerCount, onDone }: { customerCount: number; onDone: (firmId?: string) => Promise<void> }) {
+function FirmSetup({
+  customerCount,
+  onDone,
+}: {
+  customerCount: number;
+  onDone: (firmId?: string) => Promise<void>;
+}) {
   const [busy, setBusy] = useState<"" | "setup" | "restore">("");
   const [error, setError] = useState("");
   const [existing, setExisting] = useState<number | null>(customerCount ? null : 0);
@@ -105,52 +170,134 @@ function FirmSetup({ customerCount, onDone }: { customerCount: number; onDone: (
       <main className="mx-auto max-w-xl px-4 py-10">
         <section className="rounded-xl border bg-card p-6">
           <h2 className="font-display text-2xl">Set up your three firms</h2>
-          <p className="mt-2 text-sm text-muted-foreground">Each firm will have its own customers, loans, repayments, totals and Excel exports.</p>
-          <form className="mt-6 grid gap-4" onSubmit={async (e) => {
-            e.preventDefault();
-            if (existing === null) return;
-            const f = new FormData(e.currentTarget);
-            setBusy("setup"); setError("");
-            try {
-              const result = await setupFirms(names.map((_, i) => String(f.get(`firm-${i}`) ?? "")), existing);
-              await onDone(result.firmId);
-            } catch (err) { setError(err instanceof Error ? err.message : "Could not set up firms. Please try again."); }
-            finally { setBusy(""); }
-          }}>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Each firm will have its own customers, loans, repayments, totals and Excel exports.
+          </p>
+          <form
+            className="mt-6 grid gap-4"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (existing === null) return;
+              const f = new FormData(e.currentTarget);
+              setBusy("setup");
+              setError("");
+              try {
+                const result = await setupFirms(
+                  names.map((_, i) => String(f.get(`firm-${i}`) ?? "")),
+                  existing,
+                );
+                await onDone(result.firmId);
+              } catch (err) {
+                setError(
+                  err instanceof Error ? err.message : "Could not set up firms. Please try again.",
+                );
+              } finally {
+                setBusy("");
+              }
+            }}
+          >
             {names.map((name, i) => (
-              <label key={name} className="text-sm">Firm {i + 1}<input className={field} name={`firm-${i}`} defaultValue={name} maxLength={200} required /></label>
+              <label key={name} className="text-sm">
+                Firm {i + 1}
+                <input
+                  className={field}
+                  name={`firm-${i}`}
+                  defaultValue={name}
+                  maxLength={200}
+                  required
+                />
+              </label>
             ))}
             {customerCount > 0 && (
               <fieldset className="rounded-lg border p-4">
-                <legend className="px-1 text-sm font-medium">Which firm owns your existing customers?</legend>
-                <p className="mb-3 text-xs text-muted-foreground">Their loans and repayments will move with them. Nothing is assigned until you choose.</p>
+                <legend className="px-1 text-sm font-medium">
+                  Which firm owns your existing customers?
+                </legend>
+                <p className="mb-3 text-xs text-muted-foreground">
+                  Their loans and repayments will move with them. Nothing is assigned until you
+                  choose.
+                </p>
                 <div className="flex flex-wrap gap-4">
-                  {names.map((name, i) => <label key={name} className="flex items-center gap-2 text-sm"><input type="radio" name="existing-firm" value={i} checked={existing === i} onChange={() => setExisting(i)} required />{name}</label>)}
+                  {names.map((name, i) => (
+                    <label key={name} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="existing-firm"
+                        value={i}
+                        checked={existing === i}
+                        onChange={() => setExisting(i)}
+                        required
+                      />
+                      {name}
+                    </label>
+                  ))}
                 </div>
               </fieldset>
             )}
-            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-            <button disabled={busy !== "" || existing === null} className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50">{busy === "setup" ? "Setting up…" : "Set up firms"}</button>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <button
+              disabled={busy !== "" || existing === null}
+              className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground disabled:opacity-50"
+            >
+              {busy === "setup" ? "Setting up…" : "Set up firms"}
+            </button>
           </form>
           <div className="mt-6 border-t pt-5">
             <h3 className="font-display text-lg">Already have a backup?</h3>
-            <p className="mt-1 text-xs text-muted-foreground">Restore it here before setting up firms. A backup that already contains RF, RFC and ALF will reopen those records directly.</p>
-            <form className="mt-3 grid gap-3" onSubmit={async (e) => {
-              e.preventDefault();
-              const f = new FormData(e.currentTarget); const file = f.get("setup-backup");
-              if (!(file instanceof File)) return;
-              setBusy("restore"); setError("");
-              try {
-                await restoreBackup(file, String(f.get("setup-backup-password") ?? ""));
-                const restored = await getLedger();
-                setExisting(!restored.firms.length && restored.customers.length ? null : 0);
-                await onDone(restored.firms[0]?.id);
-              } catch (err) { setError(err instanceof Error ? err.message : "Could not restore backup"); }
-              finally { setBusy(""); }
-            }}>
-              <label className="text-sm">Backup file<input className={field} type="file" name="setup-backup" accept=".json,application/json" required /></label>
-              <label className="text-sm">Previous backup password (only for old encrypted backups)<input className={field} type="password" name="setup-backup-password" autoComplete="off" /></label>
-              <button disabled={busy !== ""} className="w-fit rounded-lg border px-4 py-2 text-sm disabled:opacity-50">{busy === "restore" ? "Restoring…" : "Restore backup"}</button>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Restore it here before setting up firms. A backup that already contains RF, RFC and
+              ALF will reopen those records directly.
+            </p>
+            <form
+              className="mt-3 grid gap-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                const file = f.get("setup-backup");
+                if (!(file instanceof File)) return;
+                setBusy("restore");
+                setError("");
+                try {
+                  await restoreBackup(file, String(f.get("setup-backup-password") ?? ""));
+                  const restored = await getLedger();
+                  setExisting(!restored.firms.length && restored.customers.length ? null : 0);
+                  await onDone(restored.firms[0]?.id);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Could not restore backup");
+                } finally {
+                  setBusy("");
+                }
+              }}
+            >
+              <label className="text-sm">
+                Backup file
+                <input
+                  className={field}
+                  type="file"
+                  name="setup-backup"
+                  accept=".json,application/json"
+                  required
+                />
+              </label>
+              <label className="text-sm">
+                Previous backup password (only for old encrypted backups)
+                <input
+                  className={field}
+                  type="password"
+                  name="setup-backup-password"
+                  autoComplete="off"
+                />
+              </label>
+              <button
+                disabled={busy !== ""}
+                className="w-fit rounded-lg border px-4 py-2 text-sm disabled:opacity-50"
+              >
+                {busy === "restore" ? "Restoring…" : "Restore backup"}
+              </button>
             </form>
           </div>
         </section>
@@ -181,7 +328,9 @@ function Dashboard() {
 
   const refresh = () => qc.invalidateQueries({ queryKey: ["ledger"] });
   const run = useMutation({
-    mutationFn: async (fn: () => Promise<unknown>) => { await fn(); },
+    mutationFn: async (fn: () => Promise<unknown>) => {
+      await fn();
+    },
     onSuccess: () => {
       setBackup(null);
       setPanel("");
@@ -190,7 +339,16 @@ function Dashboard() {
     },
   });
 
-  if (!data.firms.length) return <FirmSetup customerCount={data.customers.length} onDone={async (firmId) => { if (firmId) setSelectedFirm(firmId); await refresh(); }} />;
+  if (!data.firms.length)
+    return (
+      <FirmSetup
+        customerCount={data.customers.length}
+        onDone={async (firmId) => {
+          if (firmId) setSelectedFirm(firmId);
+          await refresh();
+        }}
+      />
+    );
   const firm = data.firms.find((f) => f.id === selectedFirm) ?? data.firms[0];
   if (!firm) return null;
   const firmData = ledgerForFirm(data, firm.id);
@@ -202,14 +360,24 @@ function Dashboard() {
   const q = search;
 
   const all = firmData.loans.map((loan) => {
-    const paid = firmData.repayments.filter((p) => p.loan_id === loan.id).reduce((s, p) => s + Number(p.amount), 0);
-    return { loan, s: loanSummary({ ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, paid) };
+    const paid = firmData.repayments
+      .filter((p) => p.loan_id === loan.id)
+      .reduce((s, p) => s + Number(p.amount), 0);
+    return {
+      loan,
+      s: loanSummary(
+        { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) },
+        paid,
+      ),
+    };
   });
 
   const rows = sortRows(
     all.flatMap((r) => {
       const c = byId.get(r.loan.customer_id);
-      return c && matchesQuery(c, q) && (filter === "All" || status.get(r.loan.customer_id) === filter)
+      return c &&
+        matchesQuery(c, q) &&
+        (filter === "All" || status.get(r.loan.customer_id) === filter)
         ? [{ loan: r.loan, s: r.s, name: c.name, balance: r.s.balance, overdue: r.s.overdue }]
         : [];
     }),
@@ -225,9 +393,15 @@ function Dashboard() {
     dir,
   );
 
-  const totals = all.reduce((t, r) => ({
-    lent: t.lent + Number(r.loan.principal), balance: t.balance + r.s.balance, overdue: t.overdue + r.s.overdue, collected: t.collected + r.s.paid,
-  }), { lent: 0, balance: 0, overdue: 0, collected: 0 });
+  const totals = all.reduce(
+    (t, r) => ({
+      lent: t.lent + Number(r.loan.principal),
+      balance: t.balance + r.s.balance,
+      overdue: t.overdue + r.s.overdue,
+      collected: t.collected + r.s.paid,
+    }),
+    { lent: 0, balance: 0, overdue: 0, collected: 0 },
+  );
 
   function form(e: React.FormEvent<HTMLFormElement>) {
     const f = new FormData(e.currentTarget);
@@ -243,39 +417,154 @@ function Dashboard() {
             <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
             <p className="text-sm opacity-75">{firm.name} · Device-only loan ledger</p>
           </div>
-          <select aria-label="Firm" value={firm.id} onChange={(e) => { setSelectedFirm(e.target.value); setPanel(""); setPayFor(null); setLoanFor(""); }} className="rounded-lg border border-primary-foreground/40 bg-primary px-3 py-2 text-sm text-primary-foreground">
-            {data.firms.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+          <select
+            aria-label="Firm"
+            value={firm.id}
+            onChange={(e) => {
+              setSelectedFirm(e.target.value);
+              setPanel("");
+              setPayFor(null);
+              setLoanFor("");
+            }}
+            className="rounded-lg border border-primary-foreground/40 bg-primary px-3 py-2 text-sm text-primary-foreground"
+          >
+            {data.firms.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name}
+              </option>
+            ))}
           </select>
         </div>
       </header>
 
       <main className="mx-auto max-w-6xl px-4 py-8">
         <section className="mb-6 rounded-xl border bg-card p-4">
-          <p className="text-sm">Saved only in this browser on this device, with no login. Anyone using this browser profile can view and change records. Records do not sync. Save a backup after changes; clearing browser data can erase this ledger. Backups include all three firms.</p>
-          <p className="mt-2 text-xs text-muted-foreground">Previous Cloud records are not automatically included. They have not been deleted. Preview and published addresses each have separate device storage.</p>
+          <p className="text-sm">
+            Saved only in this browser on this device, with no login. Anyone using this browser
+            profile can view and change records. Records do not sync. Save a backup after changes;
+            clearing browser data can erase this ledger. Backups include all three firms.
+          </p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Previous Cloud records are not automatically included. They have not been deleted.
+            Preview and published addresses each have separate device storage.
+          </p>
           <div className="mt-3 flex flex-wrap gap-3">
-            {backup ? <button onClick={() => downloadBackup(backup)} className="rounded-lg border px-3 py-2 text-sm">Download backup</button> : <button disabled={backupBusy} onClick={async () => { setBackupBusy(true); setBackupError(""); try { setBackup(await backupBlob()); } catch { setBackupError("Could not prepare backup. Please try again."); } finally { setBackupBusy(false); } }} className="rounded-lg border px-3 py-2 text-sm">{backupBusy ? "Preparing…" : "Prepare backup"}</button>}
-            <button onClick={() => { setRestoreOpen(!restoreOpen); setRestored(false); }} className="rounded-lg border px-3 py-2 text-sm">Restore backup</button>
+            {backup ? (
+              <button
+                onClick={() => downloadBackup(backup)}
+                className="rounded-lg border px-3 py-2 text-sm"
+              >
+                Download backup
+              </button>
+            ) : (
+              <button
+                disabled={backupBusy}
+                onClick={async () => {
+                  setBackupBusy(true);
+                  setBackupError("");
+                  try {
+                    setBackup(await backupBlob());
+                  } catch {
+                    setBackupError("Could not prepare backup. Please try again.");
+                  } finally {
+                    setBackupBusy(false);
+                  }
+                }}
+                className="rounded-lg border px-3 py-2 text-sm"
+              >
+                {backupBusy ? "Preparing…" : "Prepare backup"}
+              </button>
+            )}
+            <button
+              onClick={() => {
+                setRestoreOpen(!restoreOpen);
+                setRestored(false);
+              }}
+              className="rounded-lg border px-3 py-2 text-sm"
+            >
+              Restore backup
+            </button>
           </div>
-          {backupError && <p role="alert" className="mt-2 text-sm text-destructive">{backupError}</p>}
-          {restored && <p role="status" className="mt-2 text-sm">Backup restored. Existing records were preserved.</p>}
-          {restoreOpen && <form className="mt-4 grid gap-3" onSubmit={async (e) => {
-            e.preventDefault(); const f = new FormData(e.currentTarget); const file = f.get("backup"); const password = String(f.get("backup-password") ?? "");
-            if (!(file instanceof File)) return;
-            setBackupBusy(true); setBackupError("");
-            try { await restoreBackup(file, password); setBackup(null); await refresh(); setRestoreOpen(false); setRestored(true); }
-            catch (error) { setBackupError(error instanceof Error ? error.message : "Could not restore backup"); }
-            finally { setBackupBusy(false); }
-          }}>
-            <p className="text-xs text-muted-foreground">Choose a device backup. New backups are not password-protected; keep them private. Only older encrypted backups need their original password. Missing records are added; conflicting records are rejected, not overwritten.</p>
-            <label className="text-sm">Backup file<input className={field} type="file" name="backup" accept=".json,application/json" required /></label>
-            <label className="text-sm">Previous backup password (only for old encrypted backups)<input className={field} type="password" name="backup-password" autoComplete="off" /></label>
-            <button disabled={backupBusy} className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">{backupBusy ? "Restoring…" : "Add backup records"}</button>
-          </form>}
+          {backupError && (
+            <p role="alert" className="mt-2 text-sm text-destructive">
+              {backupError}
+            </p>
+          )}
+          {restored && (
+            <p role="status" className="mt-2 text-sm">
+              Backup restored. Existing records were preserved.
+            </p>
+          )}
+          {restoreOpen && (
+            <form
+              className="mt-4 grid gap-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const f = new FormData(e.currentTarget);
+                const file = f.get("backup");
+                const password = String(f.get("backup-password") ?? "");
+                if (!(file instanceof File)) return;
+                setBackupBusy(true);
+                setBackupError("");
+                try {
+                  await restoreBackup(file, password);
+                  setBackup(null);
+                  await refresh();
+                  setRestoreOpen(false);
+                  setRestored(true);
+                } catch (error) {
+                  setBackupError(
+                    error instanceof Error ? error.message : "Could not restore backup",
+                  );
+                } finally {
+                  setBackupBusy(false);
+                }
+              }}
+            >
+              <p className="text-xs text-muted-foreground">
+                Choose a device backup. New backups are not password-protected; keep them private.
+                Only older encrypted backups need their original password. Missing records are
+                added; conflicting records are rejected, not overwritten.
+              </p>
+              <label className="text-sm">
+                Backup file
+                <input
+                  className={field}
+                  type="file"
+                  name="backup"
+                  accept=".json,application/json"
+                  required
+                />
+              </label>
+              <label className="text-sm">
+                Previous backup password (only for old encrypted backups)
+                <input
+                  className={field}
+                  type="password"
+                  name="backup-password"
+                  autoComplete="off"
+                />
+              </label>
+              <button
+                disabled={backupBusy}
+                className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground"
+              >
+                {backupBusy ? "Restoring…" : "Add backup records"}
+              </button>
+            </form>
+          )}
         </section>
         <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          {[["Total lent", totals.lent], ["Collected", totals.collected], ["Outstanding", totals.balance], ["Overdue now", totals.overdue]].map(([k, v], i) => (
-            <div key={k} className={`rounded-xl border p-4 ${i === 3 ? "border-accent bg-accent/20" : "bg-card"}`}>
+          {[
+            ["Total lent", totals.lent],
+            ["Collected", totals.collected],
+            ["Outstanding", totals.balance],
+            ["Overdue now", totals.overdue],
+          ].map(([k, v], i) => (
+            <div
+              key={k}
+              className={`rounded-xl border p-4 ${i === 3 ? "border-accent bg-accent/20" : "bg-card"}`}
+            >
               <p className="text-xs uppercase tracking-wider text-muted-foreground">{k}</p>
               <p className="mt-1 font-display text-2xl">{inr(Number(v))}</p>
             </div>
@@ -284,12 +573,50 @@ function Dashboard() {
 
         <h2 className="mt-8 font-display text-xl">{firm.name} customers and loans</h2>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button onClick={() => setPanel("customer")} className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">+ Customer</button>
-          <button onClick={() => { setLoanFor(""); setPanel("loan"); }} disabled={!firmData.customers.length} className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50">+ Loan</button>
-          <button onClick={() => void exportAllCustomers(firmData.customers, firmData.loans, firmData.repayments, firm.name)} disabled={!firmData.customers.length} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50">Export {firm.name} (Excel)</button>
-          <Link to="/reports" search={{ firm: firm.id }} className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium">Ledger and reports</Link>
+          <button
+            onClick={() => setPanel("customer")}
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+          >
+            + Customer
+          </button>
+          <button
+            onClick={() => {
+              setLoanFor("");
+              setPanel("loan");
+            }}
+            disabled={!firmData.customers.length}
+            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50"
+          >
+            + Loan
+          </button>
+          <button
+            onClick={() =>
+              void exportAllCustomers(
+                firmData.customers,
+                firmData.loans,
+                firmData.repayments,
+                firm.name,
+              )
+            }
+            disabled={!firmData.customers.length}
+            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50"
+          >
+            Export {firm.name} (Excel)
+          </button>
+          <Link
+            to="/reports"
+            search={{ firm: firm.id }}
+            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium"
+          >
+            Ledger and reports
+          </Link>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <input placeholder="Search name or phone…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-lg border border-input bg-card px-3 py-2 text-sm" />
+            <input
+              placeholder="Search name or phone…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
+            />
             <label className="flex items-center gap-2 text-sm text-muted-foreground">
               Sort by
               <select
@@ -301,13 +628,21 @@ function Dashboard() {
                 }}
                 className="rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground"
               >
-                {SORT_FIELDS.map((f) => <option key={f} value={f}>{SORT_LABELS[f]}</option>)}
+                {SORT_FIELDS.map((f) => (
+                  <option key={f} value={f}>
+                    {SORT_LABELS[f]}
+                  </option>
+                ))}
               </select>
             </label>
             <button
               onClick={() => setDir(dir === "asc" ? "desc" : "asc")}
               aria-label={dir === "asc" ? "Switch to highest first" : "Switch to lowest first"}
-              title={dir === "asc" ? "Lowest first — click for highest first" : "Highest first — click for lowest first"}
+              title={
+                dir === "asc"
+                  ? "Lowest first — click for highest first"
+                  : "Highest first — click for lowest first"
+              }
               className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
             >
               {dir === "asc" ? "↑ A–Z / low" : "↓ Z–A / high"}
@@ -319,52 +654,189 @@ function Dashboard() {
           {STATUS_FILTERS.map((f) => {
             const on = filter === f;
             return (
-              <button key={f} onClick={() => setFilter(f)} aria-pressed={on}
-                className={`rounded-full border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}>
-                {f}<span className={`ml-1.5 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>{counts[f]}</span>
+              <button
+                key={f}
+                onClick={() => setFilter(f)}
+                aria-pressed={on}
+                className={`rounded-full border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}
+              >
+                {f}
+                <span className={`ml-1.5 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>
+                  {counts[f]}
+                </span>
               </button>
             );
           })}
           {filter !== "All" && (
-            <button onClick={() => setFilter("All")} className="ml-auto text-sm text-muted-foreground underline">Show all</button>
+            <button
+              onClick={() => setFilter("All")}
+              className="ml-auto text-sm text-muted-foreground underline"
+            >
+              Show all
+            </button>
           )}
         </div>
 
         {panel === "customer" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3" onSubmit={(e) => { const g = form(e); run.mutate(() => saveCustomer({ firm_id: firm.id, data: { name: g("name"), phone: g("phone"), address: g("address") } })); }}>
-            <label className="text-sm">Name<input name="name" required className={field} /></label>
-            <label className="text-sm">Phone<input name="phone" className={field} /></label>
-            <label className="text-sm">Address<input name="address" className={field} /></label>
-            <div className="flex gap-2 md:col-span-3"><button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save customer</button><button type="button" onClick={() => setPanel("")} className="text-sm text-muted-foreground">Cancel</button></div>
+          <form
+            className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-3"
+            onSubmit={(e) => {
+              const g = form(e);
+              run.mutate(() =>
+                saveCustomer({
+                  firm_id: firm.id,
+                  data: { name: g("name"), phone: g("phone"), address: g("address") },
+                }),
+              );
+            }}
+          >
+            <label className="text-sm">
+              Name
+              <input name="name" required className={field} />
+            </label>
+            <label className="text-sm">
+              Phone
+              <input name="phone" className={field} />
+            </label>
+            <label className="text-sm">
+              Address
+              <input name="address" className={field} />
+            </label>
+            <div className="flex gap-2 md:col-span-3">
+              <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
+                Save customer
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel("")}
+                className="text-sm text-muted-foreground"
+              >
+                Cancel
+              </button>
+            </div>
           </form>
         )}
 
         {panel === "loan" && (
-          <form className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5" onSubmit={(e) => { const g = form(e); run.mutate(() => saveLoan({ firm_id: firm.id, data: { customer_id: g("customer"), principal: Number(g("principal")), annual_rate: Number(g("rate")), months: Number(g("months")), start_date: g("start") } })); }}>
-            <label className="text-sm">Customer<select name="customer" required defaultValue={loanFor || undefined} className={field}>{firmData.customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-            <label className="text-sm">Amount (₹)<input name="principal" type="number" min="1" required className={field} /></label>
-            <label className="text-sm">Interest % / year<input name="rate" type="number" step="0.01" min="0" defaultValue="12" required className={field} /></label>
-            <label className="text-sm">Months<input name="months" type="number" min="1" defaultValue="12" required className={field} /></label>
-            <label className="text-sm">Start date<input name="start" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
-            <div className="flex gap-2 md:col-span-5"><button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save loan</button><button type="button" onClick={() => setPanel("")} className="text-sm text-muted-foreground">Cancel</button></div>
+          <form
+            className="mt-4 grid gap-3 rounded-xl border bg-card p-5 md:grid-cols-5"
+            onSubmit={(e) => {
+              const g = form(e);
+              run.mutate(() =>
+                saveLoan({
+                  firm_id: firm.id,
+                  data: {
+                    customer_id: g("customer"),
+                    principal: Number(g("principal")),
+                    annual_rate: Number(g("rate")),
+                    months: Number(g("months")),
+                    start_date: g("start"),
+                  },
+                }),
+              );
+            }}
+          >
+            <label className="text-sm">
+              Customer
+              <select
+                name="customer"
+                required
+                defaultValue={loanFor || undefined}
+                className={field}
+              >
+                {firmData.customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-sm">
+              Amount (₹)
+              <input name="principal" type="number" min="1" required className={field} />
+            </label>
+            <label className="text-sm">
+              Interest % / year
+              <input
+                name="rate"
+                type="number"
+                step="0.01"
+                min="0"
+                defaultValue="12"
+                required
+                className={field}
+              />
+            </label>
+            <label className="text-sm">
+              Months
+              <input
+                name="months"
+                type="number"
+                min="1"
+                defaultValue="12"
+                required
+                className={field}
+              />
+            </label>
+            <label className="text-sm">
+              Start date
+              <input
+                name="start"
+                type="date"
+                required
+                defaultValue={new Date().toISOString().slice(0, 10)}
+                className={field}
+              />
+            </label>
+            <div className="flex gap-2 md:col-span-5">
+              <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
+                Save loan
+              </button>
+              <button
+                type="button"
+                onClick={() => setPanel("")}
+                className="text-sm text-muted-foreground"
+              >
+                Cancel
+              </button>
+            </div>
           </form>
         )}
-        {run.isError && <p className="mt-2 text-sm text-destructive">Could not save. Please try again.</p>}
+        {run.isError && (
+          <p className="mt-2 text-sm text-destructive">Could not save. Please try again.</p>
+        )}
 
         {filter === "No loan" && (
           <section className="mt-4 rounded-xl border bg-card p-5">
             <h2 className="font-display text-lg">Customers with no loan</h2>
             {loanFree.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">{search.trim() ? `No customers match “${search.trim()}”.` : "Everyone already has a loan."}</p>
+              <p className="mt-2 text-sm text-muted-foreground">
+                {search.trim()
+                  ? `No customers match “${search.trim()}”.`
+                  : "Everyone already has a loan."}
+              </p>
             ) : (
               <ul className="mt-3 grid gap-2 md:grid-cols-2">
                 {loanFree.map((c) => (
-                  <li key={c.id} className="flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2">
+                  <li
+                    key={c.id}
+                    className="flex items-center justify-between gap-3 rounded-lg border bg-background px-3 py-2"
+                  >
                     <div className="min-w-0">
                       <p className="truncate font-medium">{c.name}</p>
-                      <p className="truncate text-xs text-muted-foreground">{[c.phone, c.address].filter(Boolean).join(" · ") || "No contact details"}</p>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {[c.phone, c.address].filter(Boolean).join(" · ") || "No contact details"}
+                      </p>
                     </div>
-                    <button onClick={() => { setLoanFor(c.id); setPanel("loan"); }} className="shrink-0 rounded-lg border px-3 py-1 text-xs">+ Loan</button>
+                    <button
+                      onClick={() => {
+                        setLoanFor(c.id);
+                        setPanel("loan");
+                      }}
+                      className="shrink-0 rounded-lg border px-3 py-1 text-xs"
+                    >
+                      + Loan
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -373,43 +845,145 @@ function Dashboard() {
         )}
 
         {filter !== "No loan" && (
-        <section className="mt-6 overflow-x-auto rounded-xl border bg-card">
-          <table className="w-full text-sm">
-            <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
-              <tr>{["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map((h) => <th key={h} className="px-4 py-3">{h}</th>)}</tr>
-            </thead>
-            <tbody>
-              {rows.length === 0 && <tr><td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">{search.trim() ? `No customers match “${search.trim()}”.` : filter === "All" ? "No loans yet. Add a customer, then a loan." : `No ${filter.toLowerCase()} customers.`}</td></tr>}
-              {rows.map(({ loan, s }) => (
-                <Fragment key={loan.id}>
-                  <tr className="border-t">
-                    <td className="px-4 py-3 font-medium">{custName(loan.customer_id)}<div className="text-xs text-muted-foreground">from {loan.start_date} · {loan.months} mo</div></td>
-                    <td className="px-4 py-3">{inr(Number(loan.principal))}</td>
-                    <td className="px-4 py-3">{Number(loan.annual_rate)}%</td>
-                    <td className="px-4 py-3">{inr(s.emi)}</td>
-                    <td className="px-4 py-3">{inr(s.paid)}</td>
-                    <td className="px-4 py-3">{s.balance <= 0 ? <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span> : inr(s.balance)}</td>
-                    <td className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}>{inr(s.overdue)}</td>
-                    <td className="px-4 py-3 text-right"><button onClick={() => setPayFor(payFor === loan.id ? null : loan.id)} className="rounded-lg border px-3 py-1 text-xs">Record payment</button>
-                      <button onClick={() => void exportStatement(custName(loan.customer_id), { ...loan, principal: Number(loan.principal), annual_rate: Number(loan.annual_rate) }, firmData.repayments.filter((p) => p.loan_id === loan.id).map((p) => ({ amount: Number(p.amount), paid_on: p.paid_on, note: p.note })), firm.name)} className="ml-2 rounded-lg border px-3 py-1 text-xs">Excel</button></td>
+          <section className="mt-6 overflow-x-auto rounded-xl border bg-card">
+            <table className="w-full text-sm">
+              <thead className="bg-muted text-left text-xs uppercase tracking-wider text-muted-foreground">
+                <tr>
+                  {["Customer", "Amount", "Rate", "EMI", "Paid", "Balance", "Overdue", ""].map(
+                    (h) => (
+                      <th key={h} className="px-4 py-3">
+                        {h}
+                      </th>
+                    ),
+                  )}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="px-4 py-10 text-center text-muted-foreground">
+                      {search.trim()
+                        ? `No customers match “${search.trim()}”.`
+                        : filter === "All"
+                          ? "No loans yet. Add a customer, then a loan."
+                          : `No ${filter.toLowerCase()} customers.`}
+                    </td>
                   </tr>
-                  {payFor === loan.id && (
-                    <tr className="bg-muted/50">
-                      <td colSpan={8} className="px-4 py-3">
-                        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { const g = form(e); run.mutate(() => savePayment({ firm_id: firm.id, data: { loan_id: loan.id, amount: Number(g("amount")), paid_on: g("date"), note: g("note") } })); }}>
-                          <label className="text-sm">Amount (₹)<input name="amount" type="number" min="1" required defaultValue={Math.round(s.emi)} className={field} /></label>
-                          <label className="text-sm">Date<input name="date" type="date" required defaultValue={new Date().toISOString().slice(0, 10)} className={field} /></label>
-                          <label className="text-sm">Note<input name="note" className={field} /></label>
-                          <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">Save</button>
-                        </form>
+                )}
+                {rows.map(({ loan, s }) => (
+                  <Fragment key={loan.id}>
+                    <tr className="border-t">
+                      <td className="px-4 py-3 font-medium">
+                        {custName(loan.customer_id)}
+                        <div className="text-xs text-muted-foreground">
+                          from {loan.start_date} · {loan.months} mo
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">{inr(Number(loan.principal))}</td>
+                      <td className="px-4 py-3">{Number(loan.annual_rate)}%</td>
+                      <td className="px-4 py-3">{inr(s.emi)}</td>
+                      <td className="px-4 py-3">{inr(s.paid)}</td>
+                      <td className="px-4 py-3">
+                        {s.balance <= 0 ? (
+                          <span className="rounded bg-secondary px-2 py-0.5 text-xs">Closed</span>
+                        ) : (
+                          inr(s.balance)
+                        )}
+                      </td>
+                      <td
+                        className={`px-4 py-3 ${s.overdue > 0 ? "font-semibold text-destructive" : "text-muted-foreground"}`}
+                      >
+                        {inr(s.overdue)}
+                      </td>
+                      <td className="px-4 py-3 text-right">
+                        <button
+                          onClick={() => setPayFor(payFor === loan.id ? null : loan.id)}
+                          className="rounded-lg border px-3 py-1 text-xs"
+                        >
+                          Record payment
+                        </button>
+                        <button
+                          onClick={() =>
+                            void exportStatement(
+                              custName(loan.customer_id),
+                              {
+                                ...loan,
+                                principal: Number(loan.principal),
+                                annual_rate: Number(loan.annual_rate),
+                              },
+                              firmData.repayments
+                                .filter((p) => p.loan_id === loan.id)
+                                .map((p) => ({
+                                  amount: Number(p.amount),
+                                  paid_on: p.paid_on,
+                                  note: p.note,
+                                })),
+                              firm.name,
+                            )
+                          }
+                          className="ml-2 rounded-lg border px-3 py-1 text-xs"
+                        >
+                          Excel
+                        </button>
                       </td>
                     </tr>
-                  )}
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </section>
+                    {payFor === loan.id && (
+                      <tr className="bg-muted/50">
+                        <td colSpan={8} className="px-4 py-3">
+                          <form
+                            className="flex flex-wrap items-end gap-3"
+                            onSubmit={(e) => {
+                              const g = form(e);
+                              run.mutate(() =>
+                                savePayment({
+                                  firm_id: firm.id,
+                                  data: {
+                                    loan_id: loan.id,
+                                    amount: Number(g("amount")),
+                                    paid_on: g("date"),
+                                    note: g("note"),
+                                  },
+                                }),
+                              );
+                            }}
+                          >
+                            <label className="text-sm">
+                              Amount (₹)
+                              <input
+                                name="amount"
+                                type="number"
+                                min="1"
+                                required
+                                defaultValue={Math.round(s.emi)}
+                                className={field}
+                              />
+                            </label>
+                            <label className="text-sm">
+                              Date
+                              <input
+                                name="date"
+                                type="date"
+                                required
+                                defaultValue={new Date().toISOString().slice(0, 10)}
+                                className={field}
+                              />
+                            </label>
+                            <label className="text-sm">
+                              Note
+                              <input name="note" className={field} />
+                            </label>
+                            <button className="rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground">
+                              Save
+                            </button>
+                          </form>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          </section>
         )}
       </main>
     </div>
