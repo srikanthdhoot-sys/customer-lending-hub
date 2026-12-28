@@ -11,6 +11,7 @@ export function CloudAuthBar() {
     ready,
     busy,
     error,
+    isAndroidApp,
     standaloneUrl,
     needsExternalBrowser,
     signInWithGoogle,
@@ -73,8 +74,9 @@ export function CloudAuthBar() {
             <>
               <p className="text-sm font-medium">Local device mode</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Sign in with Google to save and sync your firms, customers, loans, and reports in
-                the cloud database.
+                {isAndroidApp
+                  ? "Sign in with Google (opens your browser briefly and returns here automatically) to sync your records in the cloud."
+                  : "Sign in with Google to save and sync your firms, customers, loans, and reports in the cloud database."}
               </p>
             </>
           )}
@@ -110,7 +112,7 @@ export function CloudAuthBar() {
               >
                 {busy ? "Signing in…" : "Sign in with Google"}
               </button>
-              {needsExternalBrowser && standaloneUrl && (
+              {!isAndroidApp && needsExternalBrowser && standaloneUrl && (
                 <a
                   href={standaloneUrl}
                   target="_blank"

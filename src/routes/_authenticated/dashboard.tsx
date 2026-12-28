@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { convertLegacyLedger, LEGACY_PASSWORD_REQUIRED } from "@/lib/device-ledger";
 import {
   addCustomerRecord as addCustomer,
@@ -564,6 +565,7 @@ function CustomerImportPanel({
 
 function Dashboard() {
   const { data } = useSuspenseQuery(dataQuery);
+  const { user } = useFirebaseAuth();
   const qc = useQueryClient();
   const saveCustomer = addCustomer;
   const saveLoan = addLoan;
@@ -671,8 +673,10 @@ function Dashboard() {
       <header className="bg-primary text-primary-foreground">
         <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4 py-5">
           <div className="min-w-0">
-            <h1 className="truncate font-display text-2xl">Rameshwari Financiers</h1>
-            <p className="text-sm opacity-75">{firm.name} · Device-only loan ledger</p>
+            <h1 className="truncate font-display text-xl sm:text-2xl">Rameshwari Financiers</h1>
+            <p className="text-xs opacity-75 sm:text-sm">
+              {firm.name} · {user ? "Cloud-synced loan ledger" : "Device-only loan ledger"}
+            </p>
           </div>
           <select
             aria-label="Firm"
@@ -698,15 +702,25 @@ function Dashboard() {
       <main className="mx-auto max-w-6xl px-4 py-8">
         <CloudAuthBar />
         <section className="mb-6 rounded-xl border bg-card p-4">
-          <p className="text-sm">
-            Saved only in this browser on this device, with no login. Anyone using this browser
-            profile can view and change records. Records do not sync. Save a backup after changes;
-            clearing browser data can erase this ledger. Backups include all three firms.
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Previous Cloud records are not automatically included. They have not been deleted.
-            Preview and published addresses each have separate device storage.
-          </p>
+          {user ? (
+            <p className="text-sm">
+              Records are synced privately to your Google account across devices. Save a backup
+              after major changes to keep an offline copy of all three firms.
+            </p>
+          ) : (
+            <>
+              <p className="text-sm">
+                Saved only in this browser on this device, with no login. Anyone using this browser
+                profile can view and change records. Records do not sync. Save a backup after
+                changes; clearing browser data can erase this ledger. Backups include all three
+                firms.
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Previous Cloud records are not automatically included. They have not been deleted.
+                Preview and published addresses each have separate device storage.
+              </p>
+            </>
+          )}
           <div className="mt-3 flex flex-wrap gap-3">
             {backup ? (
               <button

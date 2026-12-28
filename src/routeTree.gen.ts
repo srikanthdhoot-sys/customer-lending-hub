@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/route'
 import { Route as AuthRouteImport } from './routes/auth'
+import { Route as MobileAuthRouteImport } from './routes/mobile-auth'
 import { Route as UnlockRouteImport } from './routes/unlock'
 import { Route as AuthenticatedDashboardRouteImport } from './routes/_authenticated/dashboard'
 import { Route as AuthenticatedReportsRouteImport } from './routes/_authenticated/reports'
@@ -28,6 +29,11 @@ const AuthenticatedRouteRoute = AuthenticatedRouteRouteImport.update({
 const AuthRoute = AuthRouteImport.update({
   id: '/auth',
   path: '/auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MobileAuthRoute = MobileAuthRouteImport.update({
+  id: '/mobile-auth',
+  path: '/mobile-auth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const UnlockRoute = UnlockRouteImport.update({
@@ -49,6 +55,7 @@ const AuthenticatedReportsRoute = AuthenticatedReportsRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/mobile-auth': typeof MobileAuthRoute
   '/unlock': typeof UnlockRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -56,6 +63,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
+  '/mobile-auth': typeof MobileAuthRoute
   '/unlock': typeof UnlockRoute
   '/dashboard': typeof AuthenticatedDashboardRoute
   '/reports': typeof AuthenticatedReportsRoute
@@ -65,20 +73,23 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/_authenticated': typeof AuthenticatedRouteRouteWithChildren
   '/auth': typeof AuthRoute
+  '/mobile-auth': typeof MobileAuthRoute
   '/unlock': typeof UnlockRoute
   '/_authenticated/dashboard': typeof AuthenticatedDashboardRoute
   '/_authenticated/reports': typeof AuthenticatedReportsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/auth' | '/unlock' | '/dashboard' | '/reports'
+  fullPaths:
+    '/' | '/auth' | '/mobile-auth' | '/unlock' | '/dashboard' | '/reports'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/auth' | '/unlock' | '/dashboard' | '/reports'
+  to: '/' | '/auth' | '/mobile-auth' | '/unlock' | '/dashboard' | '/reports'
   id:
     | '__root__'
     | '/'
     | '/_authenticated'
     | '/auth'
+    | '/mobile-auth'
     | '/unlock'
     | '/_authenticated/dashboard'
     | '/_authenticated/reports'
@@ -88,6 +99,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
+  MobileAuthRoute: typeof MobileAuthRoute
   UnlockRoute: typeof UnlockRoute
 }
 
@@ -112,6 +124,13 @@ declare module '@tanstack/react-router' {
       path: '/auth'
       fullPath: '/auth'
       preLoaderRoute: typeof AuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mobile-auth': {
+      id: '/mobile-auth'
+      path: '/mobile-auth'
+      fullPath: '/mobile-auth'
+      preLoaderRoute: typeof MobileAuthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/unlock': {
@@ -155,6 +174,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
+  MobileAuthRoute: MobileAuthRoute,
   UnlockRoute: UnlockRoute,
 }
 export const routeTree = rootRouteImport

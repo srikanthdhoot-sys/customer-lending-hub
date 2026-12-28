@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   GoogleAuthProvider,
   onAuthStateChanged,
+  signInWithCredential,
   signInWithPopup,
   signOut,
   type User,
@@ -9,11 +10,22 @@ import {
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { getFirebaseAuth } from "./firebase";
 
+declare global {
+  interface Window {
+    AndroidApp?: {
+      startGoogleSignIn?: () => void;
+    };
+    __rfCompleteNativeGoogleSignIn?: (idToken: string) => Promise<void>;
+    __rfNativeAuthError?: (message: string) => void;
+  }
+}
+
 type AuthContextValue = {
   user: User | null;
   ready: boolean;
   busy: boolean;
   error: string;
+  isAndroidApp: boolean;
   standaloneUrl: string | null;
   needsExternalBrowser: boolean;
   signInWithGoogle: () => Promise<void>;
@@ -36,11 +48,15 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [isAndroidApp, setIsAndroidApp] = useState(false);
   const [standaloneUrl, setStandaloneUrl] = useState<string | null>(null);
   const [needsExternalBrowser, setNeedsExternalBrowser] = useState(false);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const inApk = Boolean(window.AndroidApp?.startGoogleSignIn);
+    setIsAndroidApp(inApk);
+
     const url = new URL(window.location.href);
     if (url.hostname === "127.0.0.1") {
       url.hostname = "localhost";
@@ -49,9 +65,9 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
       setStandaloneUrl(window.location.href);
     }
     try {
-      if (window.self !== window.top) setNeedsExternalBrowser(true);
+      if (!inApk && window.self !== window.top) setNeedsExternalBrowser(true);
     } catch {
-      setNeedsExternalBrowser(true);
+      if (!inApk) setNeedsExternalBrowser(true);
     }
 
     const auth = getFirebaseAuth();
@@ -65,11 +81,41 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         void qc.invalidateQueries({ queryKey: ["ledger"] });
       }
     });
-    return () => unsub();
+
+    window.__rfCompleteNativeGoogleSignIn = async (idToken: string) => {
+      setBusy(true);
+      setError("");
+      try {
+        const cred = GoogleAuthProvider.credential(idToken);
+        await signInWithCredential(auth, cred);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Could not complete Google sign-in.");
+      } finally {
+        setBusy(false);
+      }
+    };
+    window.__rfNativeAuthError = (message: string) => {
+      setBusy(false);
+      setError(message || "Google sign-in did not complete.");
+    };
+
+    return () => {
+      unsub();
+      delete window.__rfCompleteNativeGoogleSignIn;
+      delete window.__rfNativeAuthError;
+    };
   }, [qc]);
 
   async function signInWithGoogle() {
     if (typeof window === "undefined") return;
+    if (window.AndroidApp?.startGoogleSignIn) {
+      setBusy(true);
+      setError("");
+      window.AndroidApp.startGoogleSignIn();
+      // Release busy state if the user switches back without finishing sign-in.
+      setTimeout(() => setBusy(false), 15_000);
+      return;
+    }
     const url = new URL(window.location.href);
     if (url.hostname === "127.0.0.1") {
       url.hostname = "localhost";
@@ -120,6 +166,7 @@ export function FirebaseAuthProvider({ children }: { children: ReactNode }) {
         ready,
         busy,
         error,
+        isAndroidApp,
         standaloneUrl,
         needsExternalBrowser,
         signInWithGoogle,
@@ -140,6 +187,7 @@ export function useFirebaseAuth(): AuthContextValue {
       ready: true,
       busy: false,
       error: "",
+      isAndroidApp: false,
       standaloneUrl: null,
       needsExternalBrowser: false,
       signInWithGoogle: async () => {},

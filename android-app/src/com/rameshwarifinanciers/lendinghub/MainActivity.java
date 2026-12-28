@@ -7,6 +7,7 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -17,6 +18,7 @@ import android.util.Base64;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.URLUtil;
@@ -33,18 +35,28 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONObject;
+
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.util.UUID;
 
 public class MainActivity extends Activity {
-    private static final String APP_URL = "https://rameshwari-financiers-zvldek6lxa-as.a.run.app/dashboard";
+    private static final String APP_ORIGIN = "https://rameshwari-financiers-zvldek6lxa-as.a.run.app";
+    private static final String APP_URL = APP_ORIGIN + "/dashboard";
+    private static final String MOBILE_AUTH_URL = APP_ORIGIN + "/mobile-auth";
     private static final String APP_HOST = "rameshwari-financiers-zvldek6lxa-as.a.run.app";
+    private static final String DEEP_LINK_SCHEME = "rameshwari";
+    private static final String DEEP_LINK_HOST = "auth";
     private static final int FILE_CHOOSER_REQUEST = 1001;
 
     private WebView webView;
     private LinearLayout errorView;
     private ValueCallback<Uri[]> filePathCallback;
+    private boolean pageReady = false;
+    private String pendingAuthState = null;
+    private String pendingIdToken = null;
 
     private static final String BLOB_DOWNLOAD_SHIM =
             "(function(){"
@@ -79,8 +91,59 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#FAF9F4"));
+        // Edge-to-edge safe shell: forest-green status bar spacer, content, cream nav bar spacer.
+        LinearLayout shell = new LinearLayout(this);
+        shell.setOrientation(LinearLayout.VERTICAL);
+        shell.setBackgroundColor(Color.parseColor("#0D4A35"));
+
+        View statusBarSpacer = new View(this);
+        statusBarSpacer.setBackgroundColor(Color.parseColor("#0D4A35"));
+
+        FrameLayout content = new FrameLayout(this);
+        content.setBackgroundColor(Color.parseColor("#FAF9F4"));
+
+        View navBarSpacer = new View(this);
+        navBarSpacer.setBackgroundColor(Color.parseColor("#FAF9F4"));
+
+        shell.addView(statusBarSpacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+        shell.addView(content, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        shell.addView(navBarSpacer, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+
+        shell.setOnApplyWindowInsetsListener((v, insets) -> {
+            int top;
+            int bottom;
+            int left;
+            int right;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                top = bars.top;
+                bottom = Math.max(bars.bottom, ime.bottom);
+                left = bars.left;
+                right = bars.right;
+            } else {
+                top = insets.getSystemWindowInsetTop();
+                bottom = insets.getSystemWindowInsetBottom();
+                left = insets.getSystemWindowInsetLeft();
+                right = insets.getSystemWindowInsetRight();
+            }
+
+            ViewGroup.LayoutParams topLp = statusBarSpacer.getLayoutParams();
+            if (topLp.height != top) {
+                topLp.height = top;
+                statusBarSpacer.setLayoutParams(topLp);
+            }
+            ViewGroup.LayoutParams botLp = navBarSpacer.getLayoutParams();
+            if (botLp.height != bottom) {
+                botLp.height = bottom;
+                navBarSpacer.setLayoutParams(botLp);
+            }
+            content.setPadding(left, 0, right, 0);
+            return insets;
+        });
 
         webView = new WebView(this);
         webView.setBackgroundColor(Color.parseColor("#FAF9F4"));
@@ -99,19 +162,21 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
         webView.addJavascriptInterface(new BlobDownloadBridge(), "AndroidDownload");
+        webView.addJavascriptInterface(new AppAuthBridge(), "AndroidApp");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                Uri uri = request.getUrl();
-                return handleUri(uri);
+                return handleUri(request.getUrl());
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null && url.startsWith("https://" + APP_HOST)) {
+                if (url != null && url.startsWith(APP_ORIGIN)) {
+                    pageReady = true;
                     view.evaluateJavascript(BLOB_DOWNLOAD_SHIM, null);
+                    flushPendingIdToken();
                 }
             }
 
@@ -183,13 +248,67 @@ public class MainActivity extends Activity {
         errorView = buildErrorView();
         errorView.setVisibility(View.GONE);
 
-        root.addView(webView, new FrameLayout.LayoutParams(
+        content.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        root.addView(errorView, new FrameLayout.LayoutParams(
+        content.addView(errorView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        setContentView(root);
+        setContentView(shell);
+        shell.requestApplyInsets();
         webView.loadUrl(APP_URL);
+        handleAuthIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleAuthIntent(intent);
+    }
+
+    private void handleAuthIntent(Intent intent) {
+        if (intent == null) return;
+        Uri data = intent.getData();
+        if (data == null) return;
+        if (!DEEP_LINK_SCHEME.equals(data.getScheme()) || !DEEP_LINK_HOST.equals(data.getHost())) {
+            return;
+        }
+        String idToken = data.getQueryParameter("id_token");
+        String returnedState = data.getQueryParameter("state");
+        String expectedState = pendingAuthState;
+        pendingAuthState = null;
+
+        if (expectedState == null || !expectedState.equals(returnedState)) {
+            deliverAuthError("Sign-in session expired. Please tap Sign in with Google again.");
+            return;
+        }
+        if (idToken == null || idToken.trim().isEmpty()) {
+            deliverAuthError("Could not retrieve Google sign-in token. Please try again.");
+            return;
+        }
+        pendingIdToken = idToken;
+        flushPendingIdToken();
+    }
+
+    private void flushPendingIdToken() {
+        if (pendingIdToken == null || !pageReady || webView == null) return;
+        String url = webView.getUrl();
+        if (url == null || !url.startsWith(APP_ORIGIN)) return;
+        String token = pendingIdToken;
+        pendingIdToken = null;
+        String js = "window.__rfCompleteNativeGoogleSignIn && window.__rfCompleteNativeGoogleSignIn("
+                + JSONObject.quote(token) + ");";
+        runOnUiThread(() -> webView.evaluateJavascript(js, null));
+    }
+
+    private void deliverAuthError(String message) {
+        if (!pageReady || webView == null) {
+            runOnUiThread(() -> Toast.makeText(this, message, Toast.LENGTH_LONG).show());
+            return;
+        }
+        String js = "window.__rfNativeAuthError && window.__rfNativeAuthError("
+                + JSONObject.quote(message) + ");";
+        runOnUiThread(() -> webView.evaluateJavascript(js, null));
     }
 
     private boolean handleUri(Uri uri) {
@@ -200,7 +319,6 @@ public class MainActivity extends Activity {
             if (APP_HOST.equals(host)) {
                 return false;
             }
-            // Route Google OAuth and external sites to the system browser.
             openExternally(uri);
             return true;
         }
@@ -296,6 +414,18 @@ public class MainActivity extends Activity {
             webView.goBack();
         } else {
             super.onBackPressed();
+        }
+    }
+
+    private final class AppAuthBridge {
+        @JavascriptInterface
+        public void startGoogleSignIn() {
+            pendingAuthState = UUID.randomUUID().toString();
+            Uri authUri = Uri.parse(MOBILE_AUTH_URL)
+                    .buildUpon()
+                    .appendQueryParameter("state", pendingAuthState)
+                    .build();
+            runOnUiThread(() -> openExternally(authUri));
         }
     }
 
