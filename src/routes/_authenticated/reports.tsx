@@ -1,8 +1,10 @@
 import { createFileRoute, Link, useRouter } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery, useQueryErrorResetBoundary } from "@tanstack/react-query";
+import { BarChart3, Users } from "lucide-react";
 import { useState } from "react";
 import { z } from "zod";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
+import { useFirebaseAuth } from "@/lib/firebase-auth";
 import { getActiveLedger } from "@/lib/ledger-store";
 import { localDate, prepareReports, type Reports } from "@/lib/reports";
 import { downloadReport, reportExcel } from "@/lib/report-excel";
@@ -154,6 +156,7 @@ function ReportTable({
 
 function ReportsPage() {
   const { data } = useSuspenseQuery(dataQuery);
+  const { user } = useFirebaseAuth();
   const search = Route.useSearch();
   const navigate = Route.useNavigate();
   const firm = data.firms.find((f) => f.id === search.firm) ?? data.firms[0];
@@ -180,18 +183,47 @@ function ReportsPage() {
   }
   return (
     <div className="min-h-screen bg-background">
-      <header className="bg-primary text-primary-foreground">
-        <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-4 py-5">
-          <div className="min-w-0">
-            <h1 className="font-display text-2xl">Ledger and reports</h1>
-            <p className="text-sm opacity-75">{firm.name} · Device-only records</p>
+      <header className="bg-primary text-primary-foreground shadow-sm">
+        <div className="mx-auto max-w-6xl px-4 pb-3 pt-4">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-xl sm:text-2xl">Rameshwari Financiers</h1>
+              <p className="text-xs opacity-75">
+                {firm.name} · {user ? "Cloud-synced reports" : "Device-only reports"}
+              </p>
+            </div>
+            <select
+              aria-label="Firm"
+              value={firm.id}
+              onChange={(e) => void navigate({ search: { ...search, firm: e.target.value } })}
+              className="rounded-lg border border-primary-foreground/30 bg-primary-foreground/10 px-3 py-1.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {data.firms.map((f) => (
+                <option key={f.id} value={f.id} className="text-foreground">
+                  {f.name}
+                </option>
+              ))}
+            </select>
           </div>
-          <Link to="/dashboard" className="text-sm underline">
-            Customers
-          </Link>
+          <nav
+            aria-label="Main navigation"
+            className="mt-3 flex items-center gap-2 border-t border-primary-foreground/15 pt-2.5"
+          >
+            <Link
+              to="/dashboard"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-foreground/10 px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-foreground/20 sm:text-sm"
+            >
+              <Users className="h-3.5 w-3.5" />
+              Customers
+            </Link>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground sm:text-sm">
+              <BarChart3 className="h-3.5 w-3.5" />
+              Reports
+            </span>
+          </nav>
         </div>
       </header>
-      <main className="mx-auto max-w-6xl px-4 py-8">
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:py-6">
         <CloudAuthBar />
         <form
           key={`${firm.id}:${from}:${to}`}

@@ -6,6 +6,19 @@ import {
   queryOptions,
   useQueryErrorResetBoundary,
 } from "@tanstack/react-query";
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  BarChart3,
+  Clock,
+  Download,
+  FileSpreadsheet,
+  Plus,
+  Search,
+  Upload,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { Fragment, useState } from "react";
 import { CloudAuthBar } from "@/components/cloud-auth-bar";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
@@ -670,269 +683,327 @@ function Dashboard() {
 
   return (
     <div className="min-h-screen bg-background">
-      <header className="bg-primary text-primary-foreground">
-        <div className="mx-auto grid max-w-6xl grid-cols-[minmax(0,1fr)_auto] items-center gap-4 px-4 py-5">
-          <div className="min-w-0">
-            <h1 className="truncate font-display text-xl sm:text-2xl">Rameshwari Financiers</h1>
-            <p className="text-xs opacity-75 sm:text-sm">
-              {firm.name} · {user ? "Cloud-synced loan ledger" : "Device-only loan ledger"}
-            </p>
+      <header className="bg-primary text-primary-foreground shadow-sm">
+        <div className="mx-auto max-w-6xl px-4 pb-3 pt-4">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3">
+            <div className="min-w-0">
+              <h1 className="truncate font-display text-xl sm:text-2xl">Rameshwari Financiers</h1>
+              <p className="text-xs opacity-75">
+                {firm.name} · {user ? "Cloud-synced ledger" : "Device-only ledger"}
+              </p>
+            </div>
+            <select
+              aria-label="Firm"
+              value={firm.id}
+              onChange={(e) => {
+                setSelectedFirm(e.target.value);
+                setPanel("");
+                setPayFor(null);
+                setLoanFor("");
+                setImportNotice("");
+              }}
+              className="rounded-lg border border-primary-foreground/30 bg-primary-foreground/10 px-3 py-1.5 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              {data.firms.map((f) => (
+                <option key={f.id} value={f.id} className="text-foreground">
+                  {f.name}
+                </option>
+              ))}
+            </select>
           </div>
-          <select
-            aria-label="Firm"
-            value={firm.id}
-            onChange={(e) => {
-              setSelectedFirm(e.target.value);
-              setPanel("");
-              setPayFor(null);
-              setLoanFor("");
-              setImportNotice("");
-            }}
-            className="rounded-lg border border-primary-foreground/40 bg-primary px-3 py-2 text-sm text-primary-foreground"
+          <nav
+            aria-label="Main navigation"
+            className="mt-3 flex items-center gap-2 border-t border-primary-foreground/15 pt-2.5"
           >
-            {data.firms.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.name}
-              </option>
-            ))}
-          </select>
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground sm:text-sm">
+              <Users className="h-3.5 w-3.5" />
+              Customers
+            </span>
+            <Link
+              to="/reports"
+              search={{ firm: firm.id }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-primary-foreground/10 px-3 py-1.5 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary-foreground/20 sm:text-sm"
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Reports
+            </Link>
+          </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-8">
-        <CloudAuthBar />
-        <section className="mb-6 rounded-xl border bg-card p-4">
-          {user ? (
-            <p className="text-sm">
-              Records are synced privately to your Google account across devices. Save a backup
-              after major changes to keep an offline copy of all three firms.
+      <main className="mx-auto max-w-6xl space-y-4 px-4 py-4 sm:py-6">
+        <CloudAuthBar>
+          <div className="space-y-2.5 border-t border-border/60 pt-2.5">
+            <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              Backup &amp; Restore (all three firms)
             </p>
-          ) : (
-            <>
-              <p className="text-sm">
-                Saved only in this browser on this device, with no login. Anyone using this browser
-                profile can view and change records. Records do not sync. Save a backup after
-                changes; clearing browser data can erase this ledger. Backups include all three
-                firms.
-              </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Previous Cloud records are not automatically included. They have not been deleted.
-                Preview and published addresses each have separate device storage.
-              </p>
-            </>
-          )}
-          <div className="mt-3 flex flex-wrap gap-3">
-            {backup ? (
+            <div className="flex flex-wrap gap-2">
+              {backup ? (
+                <button
+                  onClick={() => downloadBackup(backup)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 text-xs font-medium text-primary-foreground"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Download backup
+                </button>
+              ) : (
+                <button
+                  disabled={backupBusy}
+                  onClick={async () => {
+                    setBackupBusy(true);
+                    setBackupError("");
+                    try {
+                      setBackup(await backupBlob());
+                    } catch {
+                      setBackupError("Could not prepare backup. Please try again.");
+                    } finally {
+                      setBackupBusy(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card px-3 py-2 text-xs font-medium transition-colors hover:bg-muted disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {backupBusy ? "Preparing…" : "Prepare backup"}
+                </button>
+              )}
               <button
-                onClick={() => downloadBackup(backup)}
-                className="rounded-lg border px-3 py-2 text-sm"
+                onClick={() => {
+                  setRestoreOpen(!restoreOpen);
+                  setRestored(false);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card px-3 py-2 text-xs font-medium transition-colors hover:bg-muted"
               >
-                Download backup
+                <Upload className="h-3.5 w-3.5" />
+                Restore backup
               </button>
-            ) : (
-              <button
-                disabled={backupBusy}
-                onClick={async () => {
+            </div>
+            {backupError && (
+              <p role="alert" className="text-xs text-destructive">
+                {backupError}
+              </p>
+            )}
+            {restored && (
+              <p role="status" className="text-xs text-primary">
+                Backup restored. Existing records were preserved.
+              </p>
+            )}
+            {restoreOpen && (
+              <form
+                className="grid gap-3 rounded-lg border bg-card p-3"
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const f = new FormData(e.currentTarget);
+                  const file = f.get("backup");
+                  const password = String(f.get("backup-password") ?? "");
+                  if (!(file instanceof File)) return;
                   setBackupBusy(true);
                   setBackupError("");
                   try {
-                    setBackup(await backupBlob());
-                  } catch {
-                    setBackupError("Could not prepare backup. Please try again.");
+                    await restoreBackup(file, password);
+                    setBackup(null);
+                    await refresh();
+                    setRestoreOpen(false);
+                    setRestored(true);
+                  } catch (error) {
+                    setBackupError(
+                      error instanceof Error ? error.message : "Could not restore backup",
+                    );
                   } finally {
                     setBackupBusy(false);
                   }
                 }}
-                className="rounded-lg border px-3 py-2 text-sm"
               >
-                {backupBusy ? "Preparing…" : "Prepare backup"}
-              </button>
+                <p className="text-xs text-muted-foreground">
+                  Choose a JSON backup. Missing records are added; conflicting records are rejected,
+                  never overwritten.
+                </p>
+                <label className="text-xs font-medium">
+                  Backup file
+                  <input
+                    className={field}
+                    type="file"
+                    name="backup"
+                    accept=".json,application/json"
+                    required
+                  />
+                </label>
+                <label className="text-xs font-medium">
+                  Previous password (only for old encrypted backups)
+                  <input
+                    className={field}
+                    type="password"
+                    name="backup-password"
+                    autoComplete="off"
+                  />
+                </label>
+                <button
+                  disabled={backupBusy}
+                  className="w-fit rounded-lg bg-primary px-4 py-2 text-xs font-medium text-primary-foreground"
+                >
+                  {backupBusy ? "Restoring…" : "Add backup records"}
+                </button>
+              </form>
             )}
-            <button
-              onClick={() => {
-                setRestoreOpen(!restoreOpen);
-                setRestored(false);
-              }}
-              className="rounded-lg border px-3 py-2 text-sm"
-            >
-              Restore backup
-            </button>
           </div>
-          {backupError && (
-            <p role="alert" className="mt-2 text-sm text-destructive">
-              {backupError}
-            </p>
-          )}
-          {restored && (
-            <p role="status" className="mt-2 text-sm">
-              Backup restored. Existing records were preserved.
-            </p>
-          )}
-          {restoreOpen && (
-            <form
-              className="mt-4 grid gap-3"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const f = new FormData(e.currentTarget);
-                const file = f.get("backup");
-                const password = String(f.get("backup-password") ?? "");
-                if (!(file instanceof File)) return;
-                setBackupBusy(true);
-                setBackupError("");
-                try {
-                  await restoreBackup(file, password);
-                  setBackup(null);
-                  await refresh();
-                  setRestoreOpen(false);
-                  setRestored(true);
-                } catch (error) {
-                  setBackupError(
-                    error instanceof Error ? error.message : "Could not restore backup",
-                  );
-                } finally {
-                  setBackupBusy(false);
-                }
-              }}
-            >
-              <p className="text-xs text-muted-foreground">
-                Choose a device backup. New backups are not password-protected; keep them private.
-                Only older encrypted backups need their original password. Missing records are
-                added; conflicting records are rejected, not overwritten.
-              </p>
-              <label className="text-sm">
-                Backup file
-                <input
-                  className={field}
-                  type="file"
-                  name="backup"
-                  accept=".json,application/json"
-                  required
-                />
-              </label>
-              <label className="text-sm">
-                Previous backup password (only for old encrypted backups)
-                <input
-                  className={field}
-                  type="password"
-                  name="backup-password"
-                  autoComplete="off"
-                />
-              </label>
-              <button
-                disabled={backupBusy}
-                className="w-fit rounded-lg bg-primary px-4 py-2 text-sm text-primary-foreground"
-              >
-                {backupBusy ? "Restoring…" : "Add backup records"}
-              </button>
-            </form>
-          )}
-        </section>
-        <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        </CloudAuthBar>
+
+        <section className="grid grid-cols-2 gap-2.5 sm:gap-3 md:grid-cols-4">
           {[
-            ["Total lent", totals.lent],
-            ["Collected", totals.collected],
-            ["Outstanding", totals.balance],
-            ["Overdue now", totals.overdue],
-          ].map(([k, v], i) => (
+            { label: "Total lent", value: totals.lent, icon: Wallet, tone: "neutral" as const },
+            {
+              label: "Collected",
+              value: totals.collected,
+              icon: ArrowDownLeft,
+              tone: "good" as const,
+            },
+            {
+              label: "Outstanding",
+              value: totals.balance,
+              icon: Clock,
+              tone: "neutral" as const,
+            },
+            {
+              label: "Overdue now",
+              value: totals.overdue,
+              icon: AlertTriangle,
+              tone: totals.overdue > 0 ? ("warn" as const) : ("calm" as const),
+            },
+          ].map(({ label, value, icon: Icon, tone }) => (
             <div
-              key={k}
-              className={`rounded-xl border p-4 ${i === 3 ? "border-accent bg-accent/20" : "bg-card"}`}
+              key={label}
+              className={`rounded-2xl border p-3.5 shadow-sm sm:p-4 ${
+                tone === "warn"
+                  ? "border-accent bg-accent/20"
+                  : tone === "calm"
+                    ? "border-border/80 bg-muted/40"
+                    : "border-border/80 bg-card"
+              }`}
             >
-              <p className="text-xs uppercase tracking-wider text-muted-foreground">{k}</p>
-              <p className="mt-1 font-display text-2xl">{inr(Number(v))}</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                  {label}
+                </p>
+                <Icon
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    tone === "warn"
+                      ? "text-destructive"
+                      : tone === "good"
+                        ? "text-primary"
+                        : "text-muted-foreground/70"
+                  }`}
+                />
+              </div>
+              <p
+                className={`mt-1.5 font-display text-xl tabular-nums sm:text-2xl ${
+                  tone === "warn" ? "text-destructive" : "text-foreground"
+                }`}
+              >
+                {inr(Number(value))}
+              </p>
             </div>
           ))}
         </section>
 
-        <h2 className="mt-8 font-display text-xl">{firm.name} customers and loans</h2>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <button
-            onClick={() => setPanel("customer")}
-            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
-          >
-            + Customer
-          </button>
-          <button
-            onClick={() => {
-              setLoanFor("");
-              setPanel("loan");
-            }}
-            disabled={!firmData.customers.length}
-            className="rounded-lg bg-accent px-4 py-2 text-sm font-medium text-accent-foreground disabled:opacity-50"
-          >
-            + Loan
-          </button>
-          <button
-            onClick={() => {
-              setImportNotice("");
-              setPanel("import");
-            }}
-            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium"
-          >
-            Import customers
-          </button>
-          <button
-            onClick={() =>
-              void exportAllCustomers(
-                firmData.customers,
-                firmData.loans,
-                firmData.repayments,
-                firm.name,
-              )
-            }
-            disabled={!firmData.customers.length}
-            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium disabled:opacity-50"
-          >
-            Export {firm.name} (Excel)
-          </button>
-          <Link
-            to="/reports"
-            search={{ firm: firm.id }}
-            className="rounded-lg border border-input bg-card px-4 py-2 text-sm font-medium"
-          >
-            Ledger and reports
-          </Link>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <input
-              placeholder="Search name or phone…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
-            />
-            <label className="flex items-center gap-2 text-sm text-muted-foreground">
-              Sort by
-              <select
-                value={sort}
-                onChange={(e) => {
-                  const f = e.target.value as SortField;
-                  setSort(f);
-                  setDir(f === "name" ? "asc" : "desc");
-                }}
-                className="rounded-lg border border-input bg-card px-3 py-2 text-sm text-foreground"
-              >
-                {SORT_FIELDS.map((f) => (
-                  <option key={f} value={f}>
-                    {SORT_LABELS[f]}
-                  </option>
-                ))}
-              </select>
-            </label>
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-display text-lg sm:text-xl">{firm.name} customers and loans</h2>
+            <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground">
+              {counts.All} total
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
             <button
-              onClick={() => setDir(dir === "asc" ? "desc" : "asc")}
-              aria-label={dir === "asc" ? "Switch to highest first" : "Switch to lowest first"}
-              title={
-                dir === "asc"
-                  ? "Lowest first — click for highest first"
-                  : "Highest first — click for lowest first"
-              }
-              className="rounded-lg border border-input bg-card px-3 py-2 text-sm"
+              onClick={() => setPanel("customer")}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-sm transition-opacity hover:opacity-90"
             >
-              {dir === "asc" ? "↑ A–Z / low" : "↓ Z–A / high"}
+              <Plus className="h-4 w-4" />
+              Customer
             </button>
+            <button
+              onClick={() => {
+                setLoanFor("");
+                setPanel("loan");
+              }}
+              disabled={!firmData.customers.length}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-sm font-medium text-accent-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-45"
+            >
+              <Plus className="h-4 w-4" />
+              Loan
+            </button>
+            <button
+              onClick={() => {
+                setImportNotice("");
+                setPanel("import");
+              }}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-input bg-card px-4 py-2 text-sm font-medium transition-colors hover:bg-muted"
+            >
+              <Upload className="h-4 w-4 text-muted-foreground" />
+              Import
+            </button>
+            <button
+              onClick={() =>
+                void exportAllCustomers(
+                  firmData.customers,
+                  firmData.loans,
+                  firmData.repayments,
+                  firm.name,
+                )
+              }
+              disabled={!firmData.customers.length}
+              className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border border-input bg-card px-4 py-2 text-sm font-medium transition-colors hover:bg-muted disabled:opacity-45"
+            >
+              <FileSpreadsheet className="h-4 w-4 text-muted-foreground" />
+              Export Excel
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                placeholder="Search name or phone…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full rounded-xl border border-input bg-card py-2 pl-9 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="flex flex-1 items-center gap-2 text-xs text-muted-foreground sm:flex-none">
+                <span className="shrink-0">Sort</span>
+                <select
+                  value={sort}
+                  onChange={(e) => {
+                    const f = e.target.value as SortField;
+                    setSort(f);
+                    setDir(f === "name" ? "asc" : "desc");
+                  }}
+                  className="w-full rounded-xl border border-input bg-card px-2.5 py-2 text-sm text-foreground sm:w-auto"
+                >
+                  {SORT_FIELDS.map((f) => (
+                    <option key={f} value={f}>
+                      {SORT_LABELS[f]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                onClick={() => setDir(dir === "asc" ? "desc" : "asc")}
+                aria-label={dir === "asc" ? "Switch to highest first" : "Switch to lowest first"}
+                title={
+                  dir === "asc"
+                    ? "Lowest first — click for highest first"
+                    : "Highest first — click for lowest first"
+                }
+                className="shrink-0 rounded-xl border border-input bg-card px-3 py-2 text-xs font-medium transition-colors hover:bg-muted sm:text-sm"
+              >
+                {dir === "asc" ? "↑ A–Z" : "↓ Z–A"}
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+        <div className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap">
           {STATUS_FILTERS.map((f) => {
             const on = filter === f;
             return (
@@ -940,7 +1011,7 @@ function Dashboard() {
                 key={f}
                 onClick={() => setFilter(f)}
                 aria-pressed={on}
-                className={`rounded-full border px-3 py-1.5 text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}
+                className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors sm:text-sm ${on ? "border-primary bg-primary text-primary-foreground" : "border-input bg-card hover:bg-muted"}`}
               >
                 {f}
                 <span className={`ml-1.5 text-xs ${on ? "opacity-80" : "text-muted-foreground"}`}>
@@ -952,7 +1023,7 @@ function Dashboard() {
           {filter !== "All" && (
             <button
               onClick={() => setFilter("All")}
-              className="ml-auto text-sm text-muted-foreground underline"
+              className="ml-auto shrink-0 text-xs font-medium text-muted-foreground underline sm:text-sm"
             >
               Show all
             </button>

@@ -1,11 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { ChevronDown, ChevronUp, HardDrive, LogOut, RefreshCw } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { mergeLedgerIntoCloud } from "@/lib/cloud-ledger";
 import { getLedger } from "@/lib/device-ledger";
-import { firebaseProjectId, firestoreDatabaseId } from "@/lib/firebase";
 import { useFirebaseAuth } from "@/lib/firebase-auth";
 
-export function CloudAuthBar() {
+export function CloudAuthBar({
+  children,
+  defaultExpanded = false,
+}: {
+  children?: ReactNode;
+  defaultExpanded?: boolean;
+}) {
   const {
     user,
     ready,
@@ -19,6 +25,7 @@ export function CloudAuthBar() {
     clearError,
   } = useFirebaseAuth();
   const qc = useQueryClient();
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncNotice, setSyncNotice] = useState("");
   const [syncError, setSyncError] = useState("");
@@ -40,8 +47,8 @@ export function CloudAuthBar() {
       const added = res.firmsAdded + res.customersAdded + res.loansAdded + res.repaymentsAdded;
       setSyncNotice(
         added > 0
-          ? `Synced to cloud: ${res.firmsAdded} firm(s), ${res.customersAdded} customer(s), ${res.loansAdded} loan(s), ${res.repaymentsAdded} payment(s).`
-          : "All local records are already in your cloud database.",
+          ? `Synced ${res.firmsAdded} firm(s), ${res.customersAdded} customer(s), ${res.loansAdded} loan(s), ${res.repaymentsAdded} payment(s) to cloud.`
+          : "All local records are already synced to the cloud.",
       );
       await qc.invalidateQueries({ queryKey: ["ledger"] });
     } catch (err) {
@@ -54,86 +61,91 @@ export function CloudAuthBar() {
   const displayError = error || syncError;
 
   return (
-    <section className="mb-4 rounded-xl border bg-card p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
+    <section className="rounded-2xl border border-border/80 bg-card shadow-sm">
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2.5">
           {user ? (
             <>
-              <p className="text-sm font-medium">
-                Cloud database active ·{" "}
-                <span className="text-primary">
-                  {user.email ?? user.displayName ?? "Signed in"}
-                </span>
-              </p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Synced privately to your Google account ({firebaseProjectId} / {firestoreDatabaseId}
-                ).
-              </p>
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-emerald-600 ring-4 ring-emerald-600/15"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-foreground sm:text-sm">
+                  {user.email ?? user.displayName ?? "Google account"}
+                </p>
+                <p className="text-[11px] leading-tight text-muted-foreground">
+                  Cloud synced · Private ledger
+                </p>
+              </div>
             </>
           ) : (
             <>
-              <p className="text-sm font-medium">Local device mode</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {isAndroidApp
-                  ? "Sign in with Google (opens your browser briefly and returns here automatically) to sync your records in the cloud."
-                  : "Sign in with Google to save and sync your firms, customers, loans, and reports in the cloud database."}
-              </p>
+              <span
+                aria-hidden="true"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground"
+              >
+                <HardDrive className="h-3.5 w-3.5" />
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-foreground sm:text-sm">
+                  Local device mode
+                </p>
+                <p className="truncate text-[11px] leading-tight text-muted-foreground">
+                  {isAndroidApp ? "Sign in to sync across devices" : "Not synced to cloud"}
+                </p>
+              </div>
             </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {user ? (
-            <>
-              <button
-                type="button"
-                disabled={syncBusy}
-                onClick={() => void handleSyncLocal()}
-                className="rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-              >
-                {syncBusy ? "Syncing…" : "Sync local data to cloud"}
-              </button>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void signOutUser()}
-                className="rounded-lg border border-input bg-card px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-              >
-                Sign out
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                disabled={!ready || busy}
-                onClick={() => void signInWithGoogle()}
-                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-              >
-                {busy ? "Signing in…" : "Sign in with Google"}
-              </button>
-              {!isAndroidApp && needsExternalBrowser && standaloneUrl && (
-                <a
-                  href={standaloneUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-lg border border-input bg-card px-3 py-2 text-xs font-medium underline"
-                >
-                  Open in Browser to Sign In
-                </a>
-              )}
-            </>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {!user && (
+            <button
+              type="button"
+              disabled={!ready || busy}
+              onClick={() => void signInWithGoogle()}
+              className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50 sm:text-sm"
+            >
+              {busy ? "Signing in…" : "Sign in"}
+            </button>
           )}
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+            className="inline-flex items-center gap-1 rounded-lg border border-input bg-background px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            {user ? "Manage" : "Backup"}
+            {expanded ? (
+              <ChevronUp className="h-3.5 w-3.5 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
+            )}
+          </button>
         </div>
       </div>
 
+      {!user && !isAndroidApp && needsExternalBrowser && standaloneUrl && (
+        <div className="border-t px-3.5 py-2 sm:px-4">
+          <a
+            href={standaloneUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-xs font-medium text-primary underline"
+          >
+            Open in Browser to Sign In
+          </a>
+        </div>
+      )}
+
       {syncNotice && (
-        <p role="status" className="mt-2 text-xs text-primary">
+        <p role="status" className="border-t bg-primary/5 px-3.5 py-2 text-xs text-primary sm:px-4">
           {syncNotice}
         </p>
       )}
       {displayError && (
-        <div className="mt-2 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2 border-t bg-destructive/5 px-3.5 py-2 sm:px-4">
           <p role="alert" className="text-xs text-destructive">
             {displayError}
           </p>
@@ -143,10 +155,43 @@ export function CloudAuthBar() {
               clearError();
               setSyncError("");
             }}
-            className="text-xs text-muted-foreground underline"
+            className="shrink-0 text-xs text-muted-foreground underline"
           >
             Dismiss
           </button>
+        </div>
+      )}
+
+      {expanded && (
+        <div className="space-y-3 border-t bg-muted/35 px-3.5 py-3 text-xs sm:px-4">
+          {user ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={syncBusy}
+                onClick={() => void handleSyncLocal()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card px-3 py-2 text-xs font-medium transition-colors hover:bg-muted disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncBusy ? "animate-spin" : ""}`} />
+                {syncBusy ? "Syncing…" : "Sync local to cloud"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void signOutUser()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-input bg-card px-3 py-2 text-xs font-medium text-destructive transition-colors hover:bg-destructive/5 disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign out
+              </button>
+            </div>
+          ) : (
+            <p className="leading-relaxed text-muted-foreground">
+              Saved only on this device until you sign in. Backups include all three firms — keep
+              copies private.
+            </p>
+          )}
+          {children}
         </div>
       )}
     </section>
